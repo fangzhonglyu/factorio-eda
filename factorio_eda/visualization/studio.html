@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Factorio EDA · Workspace</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%23ffad52' d='M18 1 33 9 18 17 3 9ZM3 13 16 20V34L3 27ZM20 20 33 13V18L25 22V25L33 21V27L20 34Z'/%3E%3C/svg%3E">
+<style>/*studio.css*/</style>
+</head>
+<body>
+<header>
+  <button class="brand" id="home" title="Open the workspace"><svg viewBox="0 0 36 36" fill="currentColor"><path d="m18 1 15 8-15 8L3 9zM3 13l13 7v14L3 27zm17 7 13-7v5l-8 4v3l8-4v6l-13 7z"/></svg>Factorio <b>EDA</b></button>
+  <div id="designTitle" hidden><i data-i="chev"></i><button id="rename" title="Rename for the next run"></button></div>
+  <div class="spacer"></div>
+  <div id="fileActions" hidden>
+    <button id="library" title="Browse cells for this design" hidden><i data-i="library"></i>Cell library</button>
+    <button id="parent-version" title="Open the parent revision" hidden><i data-i="reset"></i>Parent</button>
+    <button id="open"><i data-i="folder"></i>Open</button>
+    <a id="save" download><i data-i="download"></i>Checkpoint</a>
+    <a id="playback" target="_blank" rel="noopener"><i data-i="replay"></i>Replay</a>
+  </div>
+  <a href="/archive/" id="archive"><i data-i="library"></i><span>Archive</span></a>
+</header>
+<main id="welcome">
+ <div class="launch">
+   <div class="sectiontitle"><span class="eyebrow"><i data-i="layers"></i> Design workspace</span><span id="connection">Connecting to compiler…</span></div>
+   <h1>Start a factory</h1>
+   <p>Begin with a Nauvis survey or pick up from a saved stage.</p>
+   <div class="entry">
+     <button class="tile new" data-action="new">
+       <strong><i data-i="plus"></i></strong><b>Generate a map</b>
+       <span>Choose a seed for a new peaceful world.</span><i class="arrow" data-i="right"></i>
+     </button>
+     <button class="tile" data-action="terrain">
+       <strong><i data-i="map"></i></strong><b>Load a survey</b>
+       <span>Start with a terrain JSON file from Factorio.</span><i class="arrow" data-i="right"></i>
+     </button>
+     <button class="tile" data-action="import">
+       <strong><i data-i="upload"></i></strong><b>Import a design</b>
+       <span>Restore settings and results from a checkpoint.</span><i class="arrow" data-i="right"></i>
+     </button>
+   </div>
+   <div class="sectiontitle recent-title"><h2>Recent designs</h2><label class="search"><i data-i="search"></i><input type="search" id="recentSearch" placeholder="Find a design" aria-label="Find a design"></label></div>
+   <div id="recent"></div>
+ </div>
+</main>
+<main id="workspace" hidden>
+  <div class="stagebar">
+    <nav id="stages" aria-label="Compiler stages"></nav>
+    <div id="runControls">
+      <button id="runAll" title="Run this stage and continue to the last available stage"><i data-i="fast"></i>Run through</button>
+      <button id="pause" hidden><i data-i="pause"></i>Pause after stage</button>
+      <button id="cancel" hidden title="Stop now and keep completed stages" aria-label="Cancel run"><i data-i="stop"></i></button>
+    </div>
+  </div>
+  <div class="desktop">
+    <form id="settings" class="panel">
+      <div class="panelhead"><div><span id="index" class="eyebrow"></span><h2 id="stageTitle"></h2></div><button id="reset" type="button" class="square" title="Restore stage defaults" aria-label="Restore stage defaults"><i data-i="reset"></i></button></div>
+      <section id="parameters" class="scroll"></section>
+      <div class="actions">
+        <div id="warning" role="alert" hidden></div>
+        <div id="dirty" hidden></div>
+        <button id="run" class="primary" type="submit"></button>
+        <button id="next" type="button" hidden></button>
+      </div>
+    </form>
+    <article class="panel visual">
+      <div class="viewbar">
+        <div class="segment" id="layers"></div>
+        <button type="button" id="site-center" hidden><i data-i="pin"></i><span>Set center</span></button>
+        <div class="spacer"></div>
+        <div id="zoomControls">
+          <button class="square" title="Zoom out" aria-label="Zoom out" id="zoomOut"><i data-i="minus"></i></button>
+          <button id="zoom" title="Fit drawing">100%</button>
+          <button class="square" title="Zoom in" aria-label="Zoom in" id="zoomIn"><i data-i="plus"></i></button>
+          <button class="square" title="Fit whole site" aria-label="Fit whole site" id="site-fit"><i data-i="map"></i></button>
+          <button class="square" title="Fit drawing (F)" aria-label="Fit drawing" id="fit"><i data-i="fit"></i></button>
+        </div>
+        <button class="square" title="Expand drawing (Esc to restore)" aria-label="Expand drawing" id="expand"><i data-i="expand"></i></button>
+      </div>
+      <div id="cell-title" hidden></div>
+      <div id="heat-tools" class="segment" aria-label="Congestion comparison" hidden></div>
+      <div id="viewport">
+        <canvas id="view" aria-label="Interactive factory drawing"></canvas>
+        <div id="tip" hidden></div>
+        <div id="empty" hidden></div>
+        <div id="mapGuide" hidden></div>
+        <div id="legend"></div>
+      </div>
+      <section id="cell-browser" hidden aria-label="Cell library">
+        <div class="between">
+          <h3>Placement rows <span id="cell-count" class="pill"></span></h3>
+          <label class="search"><i data-i="search"></i><input type="search" id="cell-search" placeholder="Recipe or machine" aria-label="Find a cell"></label>
+        </div>
+        <div id="cell-rows"></div>
+      </section>
+      <div id="footer">
+        <span id="state"></span><span id="activity"></span><span class="spacer"></span><output id="coords"></output>
+      </div>
+    </article>
+    <aside class="panel details">
+      <div class="panelhead"><h2>Inspector</h2><span id="badge"></span></div>
+      <section class="scroll" id="inspector"></section>
+      <div id="eventDock">
+       <div class="sectiontitle"><h3>Activity</h3><button id="eventsButton">View log <i data-i="external"></i></button></div>
+       <div id="events"></div>
+      </div>
+    </aside>
+  </div>
+</main>
+<dialog id="popup"><div id="modalBody"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<input type="file" id="pickFile" accept=".json,application/json" hidden>
+<script type="application/json" id="icons">/*ICONS*/</script>
+<script>/*studio.js*/</script>
+</body>
+</html>

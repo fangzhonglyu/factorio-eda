@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "surface": "nauvis",
+  "size": [96, 64],
+  "blocked": [[26, 3, 7, 30], [45, 23, 13, 21], [25, 47, 5, 12], [65, 8, 12, 17], [68, 41, 8, 18]],
+  "patches": [
+    {"resource": "iron-ore", "area": [6, 6, 14, 14], "max_per_minute": 240},
+    {"resource": "copper-ore", "area": [6, 40, 16, 16], "max_per_minute": 360}
+  ],
+  "targets": [
+    {"id": "east", "type": "item", "name": "electronic-circuit", "per_minute": 180, "tile": [95, 32]}
+  ]
+}

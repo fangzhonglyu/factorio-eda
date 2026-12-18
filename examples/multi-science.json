@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "surface": "nauvis",
+  "size": [300, 104],
+  "blocked": [],
+  "patches": [
+    {"resource": "iron-ore", "area": [35, 1, 76, 21], "max_per_minute": 3000},
+    {"resource": "copper-ore", "area": [73, 23, 38, 9], "max_per_minute": 750},
+    {"resource": "coal", "area": [51, 33, 60, 9], "max_per_minute": 1200},
+    {"resource": "stone", "area": [5, 43, 106, 9], "max_per_minute": 2200}
+  ],
+  "targets": [
+    {"id": "red", "type": "item", "name": "automation-science-pack", "per_minute": 180, "tile": [140,103]},
+    {"id": "green", "type": "item", "name": "logistic-science-pack", "per_minute": 180, "tile": [150,103]},
+    {"id": "military", "type": "item", "name": "military-science-pack", "per_minute": 180, "tile": [160,103]}
+  ]
+}

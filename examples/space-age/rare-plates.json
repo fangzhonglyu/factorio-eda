@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "surface": "nauvis",
+  "size": [64, 40],
+  "quality_cap": "rare",
+  "blocked": [],
+  "patches": [
+    {"resource":"iron-ore","area":[3,4,14,14],"max_per_minute":240}
+  ],
+  "targets": [
+    {"id":"export","type":"item","name":"iron-plate","quality":"rare","per_minute":5,"tile":[63,20]}
+  ]
+}

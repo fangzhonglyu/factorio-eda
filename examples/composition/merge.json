@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "surface": "nauvis",
+  "size": [34, 25],
+  "blocked": [],
+  "patches": [],
+  "supplies": [
+    {"id":"top","type":"item","name":"iron-ore","per_minute":15,"tile":[0,4]},
+    {"id":"bottom","type":"item","name":"iron-ore","per_minute":15,"tile":[0,20]}
+  ],
+  "targets": [
+    {"id":"plate","type":"item","name":"iron-plate","per_minute":30,"tile":[33,12]}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "surface": "nauvis",
+  "size": [42, 34],
+  "quality_cap": "rare",
+  "blocked": [],
+  "patches": [],
+  "supplies": [
+    {"id":"iron","type":"item","name":"iron-plate","quality":"rare","per_minute":180,"tile":[0,7]},
+    {"id":"copper","type":"item","name":"copper-plate","quality":"rare","per_minute":270,"tile":[0,25]}
+  ],
+  "targets": [
+    {"id":"north","type":"item","name":"electronic-circuit","quality":"rare","per_minute":90,"tile":[28,0]},
+    {"id":"south","type":"item","name":"electronic-circuit","quality":"rare","per_minute":90,"tile":[28,33]}
+  ]
+}

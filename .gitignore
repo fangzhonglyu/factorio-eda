@@ -1,0 +1,14 @@
+__pycache__/
+.pytest_cache/
+.venv/
+build/
+.ruff_cache/
+.tools/
+*.egg-info/
+*.pyc
+.DS_Store
+/.agents/
+/.aws/
+/.codex/
+.env
+.env.local

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factorio EDA · Generation replay</title>
+<link rel="icon" href="data:,">
+<style>/*dashboard.css*/
+/*design.css*/</style>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="external" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L10 14M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="m6 4 13 8-13 8z"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8-14v14"/></symbol>
+  <symbol id="focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m10 5h-5m-5 10v-5M2 12h5"/><circle cx="12" cy="12" r="1"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+</svg>
+<header>
+  <div class="brand"><svg viewBox="0 0 36 36" width="34" height="34" fill="currentColor"><path d="m18 1 15 8-15 8L3 9zM3 13l13 7v14L3 27zm17 7 13-7v5l-8 4v3l8-4v6l-13 7z"/></svg>Factorio <b>EDA</b></div>
+  <nav aria-label="Dashboard views">
+    <a href="#design"><svg viewBox="0 0 24 24"><path d="M3 20h18M5 17v-4L16 2l4 4L9 17zM13 5l4 4"/></svg>Design</a>
+    <a href="#replay"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2 5M4 6v6h6"/><path d="m11 9 4 3-4 3z" fill="currentColor"/></svg>Replay</a>
+    <a href="#compare"><svg viewBox="0 0 24 24"><path d="M4 20V9h3v11zm7 0V4h3v16zm7 0v-7h3v7z"/></svg>Compare</a>
+    <a href="#library"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg>Library</a>
+  </nav>
+  <div id="exports"></div><div id="job-links" hidden></div>
+</header>
+<main id="replay" hidden>
+  <div class="heading">
+    <div>
+      <h1>Nauvis <span> / </span> <b id="headline">Six sciences</b> <span id="science"></span></h1>
+      <div id="context"></div>
+    </div>
+    <div id="totals"></div>
+  </div>
+  <div class="workspace">
+    <form id="requirements" hidden>
+      <div class="fields">
+        <div class="bar"><h2>Requirements</h2><button type="button" id="reset-order">Reset</button></div>
+        <div class="pair">
+          <label><span class="caption">Map seed</span><input id="map-seed" type="number" min="1" max="4294967295" value="77" required></label>
+          <label><span class="caption">Placement seed</span><input id="seed" type="number" min="1" max="999999" value="45" required></label>
+        </div>
+        <label class="caption" for="preset">Starting point</label>
+        <select id="preset">
+          <option value="science">Six sciences</option>
+          <option value="early">Early science</option>
+          <option value="circuits">Circuit production</option>
+          <option value="steel">Steel smelting</option>
+          <option value="custom">Custom outputs</option>
+        </select>
+        <div class="caption outputs"><span>Product</span><span>Items/min</span></div>
+        <div id="targets"></div>
+        <button type="button" id="add-target">＋ Add output</button>
+        <label class="caption" for="objective">Optimize for</label>
+        <select id="objective"><option value="balanced">Balanced</option><option value="materials">Lowest build cost</option><option value="area">Smallest core area</option></select>
+        <div class="pair">
+          <label><span class="caption">Candidates</span><select id="trials"><option>1</option><option>2</option><option>3</option><option selected>4</option></select></label>
+          <label><span class="caption">Width in tiles</span><input id="width" type="number" placeholder="Auto" min="80" max="300"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="export" checked>Export blueprint and save</label>
+        <p class="detail" id="export-help">Use headless Factorio for export. Production rates are design targets.</p>
+        <details id="inputs" hidden><summary>Required inputs per minute</summary><div id="demand"></div></details>
+      </div>
+      <div class="submit">
+        <p role="alert" id="problem" hidden></p>
+        <button type="submit" id="generate" disabled><svg><use href="#play"/></svg>Generate factory</button>
+        <button type="button" id="cancel" hidden>Cancel run</button>
+      </div>
+    </form>
+    <div class="stage">
+      <div id="runbar" hidden>
+        <div id="job-status" role="status"></div>
+        <button id="latest" hidden>Go live</button>
+        <select id="candidate" aria-label="Inspect a candidate" hidden></select>
+      </div>
+      <div id="blank" hidden></div>
+      <div class="viewport">
+        <canvas id="map" aria-label="Interactive map of production blocks, belts and utility networks"></canvas>
+        <div class="mapbar">
+          <div class="group" id="views">
+            <button data-view="core" title="Fit the production area (C)">Core</button>
+            <button data-view="site" title="Include resource fields, pumps and output belts (S)">Site</button>
+            <button data-view="focus" title="Keep the active operation in view (F)"><svg><use href="#focus"/></svg>Follow</button>
+            <button id="render" hidden title="Toggle the finished factory at this location (R)">Final render</button>
+          </div>
+          <div class="group zoom">
+            <button id="out" aria-label="Zoom out">−</button><button id="scale" title="Fit production area"></button><button id="in" aria-label="Zoom in">+</button>
+          </div>
+        </div>
+        <canvas id="mini" title="Click to recenter the map" aria-label="Site overview"></canvas>
+        <div id="legend"></div>
+        <div id="tip" hidden></div>
+      </div>
+      <div class="player">
+        <div id="phases" aria-label="Jump to a phase"></div>
+        <input type="range" min="0" step="any" value="0" aria-label="Generation event" id="timeline">
+        <div class="controls">
+          <button id="start" title="First event (Home)" aria-label="First event"><svg viewBox="0 0 24 24"><path d="M5 5v14m14-13L9 12l10 6z" fill="currentColor"/></svg><span>Start</span></button>
+          <button id="prev" title="Previous event (left arrow)" aria-label="Previous event"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+          <button id="go"></button>
+          <button id="next" title="Next event (right arrow)" aria-label="Next event"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+          <button id="end" title="Final event (End)" aria-label="Final event"><svg viewBox="0 0 24 24"><path d="M19 5v14M5 6l10 6-10 6z" fill="currentColor"/></svg></button>
+          <label>Step <input id="number" type="number" min="1" aria-label="Jump to step"> / <span id="count"></span></label>
+          <select id="speed" aria-label="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
+        </div>
+      </div>
+    </div>
+    <aside id="details">
+      <div id="analysis-tabs">
+        <button id="step-tab">Event</button><button id="sites-tab">Resources</button><button id="cost-tab">Convergence</button>
+      </div>
+      <section id="inspector"></section>
+      <section class="log">
+        <div class="bar"><h2>Event log</h2><button id="locate" title="Scroll to the current event"><svg><use href="#focus"/></svg>Current</button></div>
+        <label class="filter"><svg><use href="#search"/></svg><input id="search-log" type="search" placeholder="Find a block, item or phase" aria-label="Filter events"></label>
+        <div id="events"></div>
+      </section>
+    </aside>
+  </div>
+</main>
+<main id="compare" class="page" hidden></main>
+<main id="library" class="page" hidden>
+  <div class="heading">
+    <div><h1>Visualization library</h1><p>Local factory inspectors, renders and design studies</p></div>
+    <label class="filter"><svg><use href="#search"/></svg><input id="search-library" type="search" placeholder="Find a visualization" aria-label="Filter visualizations"></label>
+  </div>
+  <div id="catalog"></div>
+</main>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>const service=/*SERVICE*/false;</script>
+<script>/*design.js*/</script>
+<script>/*dashboard.js*/</script>
+</body>
+</html>

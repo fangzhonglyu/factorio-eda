@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "surface": "nauvis",
+  "size": [100, 100],
+  "blocked": [],
+  "patches": [],
+  "supplies": [
+    {"id": "ore", "type": "item", "name": "iron-ore", "per_minute": 900, "tile": [0, 0]}
+  ],
+  "targets": [
+    {"id": "plate", "type": "item", "name": "iron-plate", "per_minute": 900, "tile": [99, 0]}
+  ]
+}

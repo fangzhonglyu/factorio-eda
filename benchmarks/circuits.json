@@ -1,0 +1,27 @@
+{
+  "profile": "base",
+  "version": "2.0.77",
+  "assumptions": {
+    "power": "external",
+    "quality": "normal",
+    "modules": false,
+    "research_bonuses": false,
+    "recipes": ["iron-plate", "copper-plate", "copper-cable", "electronic-circuit"]
+  },
+  "expected_per_minute": {
+    "electronic-circuit": 180,
+    "copper-cable": 540,
+    "iron-plate": 180,
+    "copper-plate": 270,
+    "iron-ore": 180,
+    "copper-ore": 270
+  },
+  "cases": [
+    {"map": "../examples/open.json", "material_feasible": true},
+    {"map": "../examples/separated.json", "material_feasible": true},
+    {"map": "../examples/valley.json", "material_feasible": true},
+    {"map": "../examples/obstacles.json", "material_feasible": true},
+    {"map": "../examples/two-outputs.json", "material_feasible": true},
+    {"map": "../examples/low-iron.json", "material_feasible": false}
+  ]
+}

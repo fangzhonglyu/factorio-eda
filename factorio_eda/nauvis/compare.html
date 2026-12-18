@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nauvis · Factory optimization</title>
+<style>
+*{box-sizing:border-box}
+body{color-scheme:dark;background:#10181c;color:#e5eeec;font:15px/1.5 system-ui,sans-serif;margin:0}
+main{max-width:1440px;margin:auto;padding:32px 22px}
+header,section,nav{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px}
+h1,h2,p{margin:0}h1{letter-spacing:-1px;font-size:30px}h2{font-size:19px}
+small,p,label{color:#a9bbbf}small{font-size:12px}
+select,a{padding:9px 13px;border:1px solid #46575c;border-radius:7px;background:#1b2a30;font:inherit;color:#eef7f2;text-decoration:none;cursor:pointer}
+select{margin-left:6px}a:first-child{background:#ffbf6e;color:#172025;border:none;font-weight:600}
+section{margin:24px 0 16px;padding:20px;background:#1a2a30;border-radius:10px}
+#metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;width:100%}
+#metrics b{display:block;font-size:23px;font-weight:600;font-variant-numeric:tabular-nums}
+.gain{color:#7adec1;font-size:14px}
+article{margin:24px 0 12px}table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+td,th{padding:10px;border-bottom:1px solid #2c3c41}
+th{font-size:13px;color:#a9bbbf;font-weight:500}
+th:first-child,td:first-child{text-align:left}
+.winner{background:#1d3935}.rejected{color:#e9ad99}tr:hover{background:#26383e}
+button{background:transparent;color:inherit;border:none;padding:0;font:inherit;text-decoration:underline;cursor:pointer}
+#status{font:13px monospace;color:#86d8c6}nav{gap:8px}
+.scroll{overflow-x:auto}
+
+#views{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:14px 0}
+figure{margin:0;min-width:0}
+canvas{display:block;width:100%;background:#0a1116;border:1px solid #304249;border-radius:5px}
+figcaption{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px;margin-bottom:8px}
+figcaption b{font-size:18px}figcaption span{font-size:14px;color:#c4d3d6;font-variant-numeric:tabular-nums}
+#legend{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 10px;font-size:13px;color:#c0ced1}
+#legend i{display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:2px}
+#delta{font-size:18px;color:#8cebc8;font-weight:600}
+#area{margin-top:19px;padding-top:12px;border-top:1px solid #304249}
+@media(max-width:820px){#views{grid-template-columns:1fr}main{padding:14px}}
+</style>
+<main>
+<header><div><small>FACTORIO EDA  /  NAUVIS 77  /  PEACEFUL</small><h1>Six-science factory comparison</h1></div>
+<label>Minimize <select id="objective"><option value="balanced">Balanced cost</option><option value="solids">Solid ingredients</option><option value="core">Production area</option><option value="occupied">Occupied tiles</option><option value="envelope">Whole site</option><option value="build_items">Build items</option><option value="entities">Placed entities</option></select></label></header>
+<p id="status"></p>
+<header id="area"><div id="delta"></div>
+<label>Outline <select id="region"><option value="core">Production rows</option><option value="routed">Rows and output belts</option><option value="site">Entire site</option></select></label></header>
+<div id="views">
+<figure><figcaption id="old"></figcaption><canvas id="before" aria-label="Reference placement"></canvas></figure>
+<figure><figcaption id="new"></figcaption><canvas id="after" aria-label="Selected placement"></canvas></figure>
+</div>
+<div id="legend"></div>
+<section><div><small id="tag"></small><h2 id="selected"></h2></div><nav id="links"></nav><div id="metrics"></div><p id="rates"></p></section>
+<header><h2>Measured candidates</h2><label><input type="checkbox" id="show"> Include failed replays</label></header>
+<div class="scroll"><table><thead><tr><th>Layout</th><th>Solids</th><th>Build items</th><th>Entities</th><th>Occupied tiles</th><th>Production area</th><th>Whole site</th><th>Robots</th><th>Lowest SPM</th></tr></thead><tbody id="list"></tbody></table></div>
+<article><p>Every science must deliver at least 60 packs in each of minutes 9–12. Lowest SPM is the worst of the 24 output samples. Select a layout to see its measured averages and files.</p></article>
+<p>Production area measures the rectangle around the recipe rows, including their arms, chests, utility strips and fluid headers. Whole site also encloses the mines, intake, remote utility structures and output belts.</p>
+<p>Build items include robots and modules. Solids count raw solid ingredients at nominal recipe yields. Fluid inputs are itemized separately in the construction bill. Balanced cost averages four ratios to the original build, covering solids, build items, occupied tiles and bounding area.</p>
+</main>
+<script id="data" type="application/json">/*DATA*/</script>
+<script>
+const d=JSON.parse(document.getElementById('data').textContent),$=id=>document.getElementById(id);
+const ref=d.candidates[0],fmt=v=>Math.round(v).toLocaleString('en-US'),title=n=>n[0].toUpperCase()+n.slice(1).replaceAll('-',' ');
+const keys={solids:'Solid ingredients',build_items:'Build items',entities:'Entities',occupied:'Occupied tiles',core:'Production area',envelope:'Whole site'};
+$('status').textContent=d.candidates.filter(c=>c.passed).length+' of '+d.candidates.length+' layouts qualified, including the original · '+d.frontier.length+' on the Pareto frontier';
+$('objective').value=d.objective;
+
+const palette=['#758891','#ffb561','#69baf3','#c494ee','#e38269','#77e6af','#8997b6'];
+['Utilities and handling','Smelting','Assembly','Fluid processes','Extraction','Science and output belts','Pipes'].forEach((name,i)=>{
+ const label=document.createElement('span');label.innerHTML='<i style="background:'+palette[i]+'"></i>'+name;$('legend').append(label)
+});
+function compare(v){
+ const region=$('region').value,a=ref.regions.site,b=v.regions.site;
+ const left=Math.min(a.x,b.x)-9,top=Math.min(a.y,b.y)-9;
+ const w=Math.max(a.x+a.width,b.x+b.width)+9-left,h=Math.max(a.y+a.height,b.y+b.height)+9-top;
+ const change=100*(v.regions[region].area/ref.regions[region].area-1);
+ $('delta').textContent=(change===0?'Same area':Math.abs(change).toFixed(1)+'% '+(change<0?'less':'more')+' area')+'   ·   Same map scale';
+ function plot(id,caption,c,color){
+  const cv=$(id),q=c.regions[region],g=cv.getContext('2d'),k=5;
+  cv.width=w*k;cv.height=h*k;g.scale(k,k);g.translate(-left,-top);
+  g.fillStyle='#172228';
+  for(let x=Math.ceil(left/16)*16;x<left+w;x+=16)g.fillRect(x,top,.35,h)
+  for(let y=Math.ceil(top/16)*16;y<top+h;y+=16)g.fillRect(left,y,w,.35)
+  g.fillStyle=color+'0b';g.fillRect(q.x,q.y,q.width,q.height);
+  for(const [x,y,u,z,i] of d.drawings[c.name]){
+   const pad=u===1 ? .04 : .22;
+   g.fillStyle=palette[i];g.fillRect(x+pad,y+pad,u-2*pad,z-2*pad);
+   if(u>=3){g.fillStyle='#08172288';g.fillRect(x+.8,y+.8,u-1.6,z-1.6)}
+  }
+  g.strokeStyle=color;g.lineWidth=.85;g.strokeRect(q.x,q.y,q.width,q.height);
+  $(caption).innerHTML='<b style="color:'+color+'">'+title(c.name)+'</b><span>'+q.width+' × '+q.height+' &nbsp; · &nbsp; '+fmt(q.area)+' tiles &nbsp; · &nbsp; '+(q.fill*100).toFixed(1)+'% filled</span>';
+ }
+ plot('before','old',ref,'#ffcd88');plot('after','new',v,'#80f5cd');
+ $('region').onchange=()=>compare(v);
+}
+function render(id){
+ const winner=d.winners[$('objective').value],v=d.candidates.find(c=>c.name===(id||winner));
+ compare(v);
+ $('tag').textContent=v.name===winner?'RECOMMENDED':!v.passed?'BELOW TARGET':d.frontier.includes(v.name)?'PARETO FRONTIER':'QUALIFIED';
+ $('selected').textContent=title(v.name)+' · '+v.bounds.join(' × ')+' tiles';
+ const base=v.name==='reference'?d.reference:v.name;
+ $('links').replaceChildren();
+ if(v.passed)for(const [name,file] of [['Save','Nauvis-Science.zip'],['Layout','index.html'],['Blueprint','blueprint.txt']]){
+  let a=document.createElement('a');a.href=base+'/'+file;a.textContent=name;$('links').append(a)
+ }
+ $('metrics').innerHTML=Object.entries(keys).map(([k,n])=>'<div><small>'+n+'</small><b>'+fmt(v[k])+'</b><span class="gain">'+((v[k]/ref[k]-1)*100).toFixed(1)+'%</span></div>').join('');
+ const names=['Red','Green','Military','Chemical','Production','Utility'];
+ $('rates').textContent=v.outputs.map((o,i)=>names[i]+' '+o.average).join('    ·    ')+' packs/min';
+ $('list').replaceChildren();
+ const rows=d.candidates.filter(c=>c.passed||$('show').checked);
+ const metric=$('objective').value;
+ rows.sort((x,y)=>y.passed-x.passed||(metric==='balanced'?d.frontier.includes(y.name)-d.frontier.includes(x.name):x[metric]-y[metric]));
+ for(const c of rows){
+  const row=$('list').insertRow();row.className=!c.passed?'rejected':c.name===v.name?'winner':'';
+  const btn=document.createElement('button');btn.textContent=title(c.name)+(c.name===winner?' ★':'');btn.onclick=()=>render(c.name);
+  row.insertCell().append(btn);
+  for(const val of [fmt(c.solids),fmt(c.build_items),fmt(c.entities),fmt(c.occupied),fmt(c.core),c.bounds.join(' × '),fmt(c.robots),Math.min(...c.outputs.flatMap(o=>o.counts))])row.insertCell().textContent=val;
+ }
+}
+$('objective').onchange=$('show').onchange=()=>render();render();
+</script>
+</html>

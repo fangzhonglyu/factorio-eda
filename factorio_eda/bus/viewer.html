@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ore to Science · Factorio EDA</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#e8eeef;--quiet:#9cabb5;--rule:#2b3942;--base:#0c141b;--gold:#ffc076;--mint:#70e3c1;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
+body{margin:0;background:var(--base);color:var(--ink);font:14px/1.4 system-ui,sans-serif;min-height:100dvh;display:flex;flex-direction:column}
+header,.line,.actions,.metrics,.key,.controls,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;padding:16px 24px;background:#141f28;border-bottom:1px solid var(--rule)}
+h1{font-size:21px;letter-spacing:-.5px;line-height:1.2;margin:0}
+small,.soft,footer{font-size:12px;color:var(--quiet)}
+button,select,a{font:inherit;cursor:pointer;background:#17242e;color:var(--ink);border:1px solid #34444e;padding:8px 13px;border-radius:6px;text-decoration:none}
+button:hover,select:hover,a:hover{background:#263845}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--gold)}
+.primary{background:var(--gold);color:#20170a;font-weight:650;border:0}.primary:hover{background:#ffcf98}
+.actions{gap:8px}.actions button,.actions a{font-size:13px}
+#state{font:12px var(--mono);color:var(--mint)}
+.metrics{gap:0;border-bottom:1px solid var(--rule);background:#101b24;padding:8px 16px}
+#rates{display:flex;flex-wrap:wrap;gap:6px}
+#rates button{display:flex;align-items:center;gap:10px;border:1px solid transparent;padding:9px 14px;text-align:left;background:transparent}
+#rates button[aria-pressed=true]{background:#1c2b35;border-color:var(--hue)}
+#rates button:hover{background:#22313d}
+#rates b{font:600 20px var(--mono);color:var(--hue)}
+#rates span{display:block;line-height:1.25;font-weight:550}#rates small{font-weight:400}
+#counts{margin-left:auto;padding:0 12px;display:flex;gap:24px;text-align:right}
+#counts b{font:19px var(--mono);display:block}
+main{position:relative;flex:1;min-height: max(380px,37vw);overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+.controls{gap:6px;position:absolute;bottom:12px;right:16px}
+.controls button{padding:4px 10px;min-width:32px}
+.controls output{font:12px var(--mono);min-width:48px;text-align:center}
+.controls label{font-size:12px;display:flex;align-items:center;margin-right:10px;color:var(--quiet)}
+input{accent-color:var(--mint)}
+#hint{position:absolute;top:10px;left:20px;font:11px var(--mono);color:#8193a0;pointer-events:none}
+.key{padding:12px 24px;gap:20px;background:#131e27;border-top:1px solid var(--rule);min-height:70px}
+#inspect{flex:1;min-width:250px}.key strong{font-weight:600}
+#detail{margin-top:4px;font:12px var(--mono);color:#afc1ce}
+#feed{display:flex;flex-wrap:wrap;gap:19px}
+#feed b{display:block;font:15px var(--mono);margin-top:3px}
+footer{justify-content:space-between;padding:10px 24px;border-top:1px solid var(--rule);font:12px var(--mono)}
+#tip{position:absolute;z-index:3;max-width:250px;background:#101922f5;border:1px solid #566772;border-radius:6px;pointer-events:none;padding:9px 12px;white-space:pre-line;font:12px/1.6 var(--mono)}
+dialog{width:min(510px,94vw);background:#15242f;color:var(--ink);border:1px solid #435663;border-radius:12px;padding:24px}
+#runs{width:min(760px,94vw)}
+#runs svg{display:block;width:100%;margin:12px 0}
+#runs table{width:100%;border-collapse:collapse;font:13px var(--mono);margin:12px 0 20px}
+#runs th,#runs td{text-align:right;padding:7px 4px;border-bottom:1px solid #34444e}
+#runs th:first-child,#runs td:first-child{text-align:left}
+dialog::backdrop{background:#0009}
+textarea{width:100%;margin:14px 0;background:#0b141a;border:1px solid #394a54;padding:10px;resize:vertical;font:12px var(--mono)}
+@media(max-width:1050px){#counts{display:none} #rates button{padding:6px 8px;gap:7px}}
+@media(max-width:680px){header{padding:12px}#rates{display:grid;grid-template-columns:1fr 1fr}.metrics{padding:8px}#rates b{font-size:16px}#rates button{font-size:12px}#hint{font-size:10px}.key,footer{padding:12px}#feed{gap:12px}main{min-height:415px}.controls{right:8px}}
+</style>
+<header>
+ <div class="line">
+  <svg width="37" height="37" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="#ffc076" stroke-width="2.4" stroke-linejoin="round"><path d="M20 2 36 11V29L20 38 4 29V11Z"/><path d="M4 11 20 20 36 11M20 20V38M12 7 28 16V25M12 16 20 11 28 7"/></svg>
+  <div><h1>Ore to Science</h1><small id="subtitle">Factorio EDA</small></div>
+ </div>
+ <div class="actions"><span id="state"></span><button id="history">Output history</button><button id="bill">Build list</button><button id="blue" class="primary">Blueprint ↗</button></div>
+</header>
+<div class="metrics"><div id="rates"></div><div id="counts"></div></div>
+<main>
+ <canvas id="map" aria-label="Zoomable overhead plan of the generated factory"></canvas>
+ <div id="hint">DRAG TO PAN · SCROLL TO ZOOM · CLICK A BANK TO TRACE INPUTS</div>
+ <div id="tip" hidden></div>
+ <div class="controls"><label><input type="checkbox" id="wires"> Power</label><button id="less" aria-label="Zoom out">−</button><output id="zoom"></output><button id="more" aria-label="Zoom in">+</button><button id="fit">Fit</button></div>
+</main>
+<section class="key">
+ <select id="pick" aria-label="Focus production bank"></select>
+ <div id="inspect" aria-live="polite"><strong id="selection"></strong><div id="detail"></div></div>
+ <div id="feed"></div>
+</section>
+<footer><span id="test"></span><span id="dims"></span></footer>
+<dialog id="export"><h1>Import into Factorio</h1><p>Align the miners with the ore patches, connect power and keep the southbound outputs clear.</p>
+ <textarea id="code" rows="6" readonly aria-label="Blueprint string"></textarea><div class="actions">
+ <button class="primary" id="copy">Copy string</button><button id="save">Save .txt</button>
+ <button onclick="this.closest('dialog').close()">Close</button></div></dialog>
+<dialog id="inventory"><h1>Build list</h1><div id="items"></div><button onclick="this.closest('dialog').close()">Close</button></dialog>
+<dialog id="runs"><h1>Output history</h1><div id="ramp"></div><div id="samples"></div><button onclick="this.closest('dialog').close()">Close</button></dialog>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), data=JSON.parse($('data').textContent);
+const {banks,patches,entities,targets,measurement}=data;
+const byId=new Map(entities.map(e=>[e[0],e])), byGroup=new Map(banks.map(b=>[b.id,b]));
+const colors={'iron-ore':'#8caff0','copper-ore':'#da855b','iron-plate':'#a2c9ef','copper-plate':'#ffab64','steel-plate':'#aca6ea','stone':'#c9ad87','stone-brick':'#ddc29e','stone-wall':'#c0c1b7','coal':'#7c8299','firearm-magazine':'#f4be63','grenade':'#9fbb6a','transport-belt':'#efcc63','iron-gear-wheel':'#81b5cd','electronic-circuit':'#39be90','copper-cable':'#ea8249','piercing-rounds-magazine':'#e59992',inserter:'#ebca72','automation-science-pack':'#ff6266','logistic-science-pack':'#59de96','military-science-pack':'#d2c6f5'};
+const title=s=>s.replaceAll('-',' ').replace(/^./,c=>c.toUpperCase());
+const labels={'automation-science-pack':'Automation','logistic-science-pack':'Logistic','military-science-pack':'Military'};
+const label=s=>labels[s]||title(s), hue=s=>colors[s]||'#7ccac9';
+const fmt=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
+const num=s=>{const [a,b=1]=String(s).split('/');return Number(a)/Number(b)};
+const ctx=$('map').getContext('2d'),cv=$('map');
+let W,H,S,X,Y,base,focus=null,active=new Set(),frame=0,drag=null;
+const rect=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(x,y,w,h)};
+function path(points,c,w,close=false){
+ ctx.beginPath();ctx.moveTo(...points[0]);for(let i=1;i<points.length;i++)ctx.lineTo(...points[i]);
+ if(close){ctx.closePath();ctx.fillStyle=c;ctx.fill()}else{ctx.lineWidth=w;ctx.strokeStyle=c;ctx.stroke()}
+}
+function circle(x,y,r,c){ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()}
+function wheel(x,y,r,c){
+ ctx.save();ctx.translate(x,y);for(let j=0;j<4;j++){ctx.rotate(Math.PI/4);rect(-r*.15,-r,r*.3,r*2,c)}
+ circle(0,0,r*.8,c);circle(0,0,r*.43,'#182631');ctx.restore()
+}
+function vial(c){
+ path([[-.28,-.92],[.28,-.92],[.28,-.36],[.85,.63],[.67,.9],[-.67,.9],[-.85,.63],[-.28,-.36],[-.28,-.92]],c,.12);
+ path([[-.37,.04],[.37,.04],[.7,.68],[-.7,.68]],c,0,true);
+}
+function machine(kind,item,c){
+ const steel='#394857',dark='#0d1821';
+ rect(-1.45,-1.43,2.9,2.86,dark);rect(-1.36,-1.34,2.72,2.68,steel);
+ rect(-1.29,-1.26,2.58,2.5,c+'60');rect(-1.15,-1.10,2.3,2.22,'#172834');
+ if(kind==='mining-drill'){
+  path([[-1,-.8],[1,-.8],[1,.75],[-1,.75],[-1,-.8]],c,.14);
+  path([[-.84,-.65],[.83,.63]],c,.29);circle(0,0,.55,dark);wheel(0,0,.55,c);
+  path([[-.35,-.85],[0,-1.35],[.35,-.85]],c,0,true);
+ }else if(kind==='furnace'){
+  rect(-.91,-.88,1.82,.37,c);rect(-.88,-.23,1.76,.9,dark);
+  rect(-.72,.02,1.44,.38,c);rect(-.44,.12,.88,.23,'#ffda91');
+  if(S>7)for(let j=-1;j<=1;j++)rect(j*.44-.07,-.30,.14,.94,steel);
+ }else if(labels[item]){vial(c)}
+ else if(item==='electronic-circuit'){
+  rect(-.99,-.72,1.98,1.44,c);rect(-.42,-.4,.84,.8,dark);
+  for(let i=0;i<3;i++)rect(-.96,-.28+i*.28,.45,.10,dark)
+ }else wheel(0,0,.97,c);
+ if(S>8)for(const x of [-1.21,1.21])for(const y of [-1.19,1.19])circle(x,y,.08,'#acb6bd')
+}
+function drawEntity(e){
+ const [id,proto,kind,x,y,w,h,r,role,group,item,branches]=e;
+ if((x+w)*S+X<0 || (y+h)*S+Y<0 || x*S+X>W || y*S+Y>H)return;
+ const product=byGroup.get(group)?.name||item,c=hue(item||product);
+ ctx.save();ctx.translate(x+w/2,y+h/2);ctx.rotate(r*Math.PI/2);
+ if(focus && !(item?branches.some(([a,b])=>active.has(a)&&active.has(b)):active.has(group)))ctx.globalAlpha=.15;
+ if(kind==='transport-belt'||kind==='underground-belt'){
+  rect(-.46,-.52,.92,1.04,'#324553');rect(-.31,-.52,.62,1.04,c);
+  if(S>=4.8)path([[-.28,.2],[0,-.12],[.28,.2]],'#172632',.14);
+  if(role){
+   ctx.rotate(role==='output'?Math.PI:0);rect(-.49,-.47,.98,.49,'#101a23');
+   path([[-.42,.08],[-.42,-.39],[.42,-.39],[.42,.08]],c,.17)
+  }
+ }else if(kind==='splitter'){
+  rect(-.98,-.48,1.96,.96,'#1e3444');path([[-.86,.44],[0,-.39],[.86,.44]],'#f5f2d4',.21);
+ }else if(kind==='inserter'){
+  const long=proto==='long-handed-inserter';
+  const reach=long?1.47:.54;
+  path([[0,-reach],[0,reach]],long?'#ef9781':'#82b5da',long?.13:.17);
+  circle(0,0,.37,'#13212a');circle(0,0,.27,long?'#ef8868':'#58a9dc');
+  if(S>9)path([[-.22,reach-.26],[0,reach],[.22,reach-.26]],c,.14)
+ }else if(kind==='electric-pole'){
+  rect(-.24,-.36,.48,.72,'#7e6838');rect(-.43,-.12,.86,.24,'#f1d288')
+ }else machine(kind,product,c);
+ ctx.restore();
+}
+const segs=entities.filter(e=>e[2].includes('belt')||e[2]==='splitter');
+const rest=entities.filter(e=>!e[2].includes('belt')&&e[2]!=='splitter');
+const tunnels=[];
+const grid=new Map();
+for(const e of entities)for(let x=e[3];x<e[3]+e[5];x++)for(let y=e[4];y<e[4]+e[6];y++)grid.set(y*data.width+x,e);
+for(const e of segs)if(e[8]==='input'){
+ const s=e[7]===1?1:-1;
+ for(let j=1;j<=12;j++){const p=grid.get(e[4]*data.width+e[3]+j*s);if(p?.[8]==='output'&&p[7]===e[7]){tunnels.push([e,p]);break}}
+}
+function paint(){
+ frame=0;
+ rect(0,0,W,H,'#0b131a');
+ ctx.save();ctx.translate(X,Y);ctx.scale(S,S);
+ ctx.lineJoin='round';ctx.lineCap='round';
+ rect(0,0,data.width,data.height,'#101c25');
+ const pitch=S>9?1:4;
+ for(let x=0;x<=data.width;x+=pitch)rect(x,0,.75/S,data.height,x%16?'#182631':'#20303b');
+ for(let y=0;y<=data.height;y+=pitch)rect(0,y,data.width,.75/S,y%16?'#182631':'#20303b');
+ let seed=22;
+ const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
+ for(const [name,b] of patches){
+  const c=hue(name);rect(b.x,b.y,b.width,b.height,c+'28');
+  for(let j=0;j<b.width*b.height*2;j++)circle(b.x+rand()*b.width,b.y+rand()*b.height,.1+rand()*.28,c+'62');
+ }
+ ctx.setLineDash([.38,.33]);
+ for(const [a,b] of tunnels){
+  if(focus&&!a[11].some(([g,k])=>active.has(g)&&active.has(k)))continue;
+  path([[a[3]+.5,a[4]+.5],[b[3]+.5,b[4]+.5]],hue(a[10])+'9a',.28)
+ }
+ ctx.setLineDash([]);
+ for(const e of segs)drawEntity(e);
+ for(const e of rest)drawEntity(e);
+ if($('wires').checked)for(const [a,b] of data.wires){
+  const p=byId.get(a),q=byId.get(b);
+  path([[p[3]+.5,p[4]+.5],[q[3]+.5,q[4]+.5]],'#f3c064b0',1.3/S)
+ }
+ ctx.restore();
+ ctx.font='500 12px system-ui';ctx.textBaseline='middle';
+ for(const row of banks){
+  const b=row.bounds;
+  if(focus && !active.has(row.id))continue;
+  const c=hue(row.name),dir=row.side;
+  const patch=patches.find(([name,p])=>name===row.name && b.x>=p.x && b.x<p.x+p.width)?.[1];
+  const edge=patch||b;
+  const end=(edge.x+(dir>0?edge.width:0))*S+X;
+  const y=row.center*S+Y;
+  if(focus===row.id){ctx.strokeStyle=c;ctx.lineWidth=2;ctx.strokeRect(b.x*S+X,b.y*S+Y,b.width*S,b.height*S)}
+  const name=label(row.name), full=name+'  ×'+row.count;
+  const room=dir>0?W-end:end;
+  const msg=ctx.measureText(full).width+28<room?full:name;
+  if(!labels[row.name] && S<3.9 || ctx.measureText(msg).width+26>room || y<18 || y>H-32)continue;
+  ctx.textAlign=dir>0?'left':'right';ctx.fillStyle=row.name==='coal'?'#c1c9dc':c;
+  ctx.fillText(msg,end+dir*13,y);
+ }
+ $('zoom').textContent=Math.round(S/base*100)+'%';
+}
+function draw(){if(!frame)frame=requestAnimationFrame(paint)}
+function fit(){
+ W=cv.clientWidth;H=cv.clientHeight;
+ const dpr=window.devicePixelRatio||1;
+ cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
+ S=base=Math.min((W-38)/data.width,(H-89)/data.height);
+ X=(W-S*data.width)/2;Y=(H-S*data.height)/2-4;paint()
+}
+function zoom(k,x=W/2,y=H/2){
+ const next=Math.min(80,Math.max(base*.7,S*k));
+ X=x-(x-X)*next/S;Y=y-(y-Y)*next/S;S=next;draw()
+}
+function trace(key){
+ focus=key;active=new Set();
+ function visit(k){if(active.has(k))return;active.add(k);for(const b of banks)if(Object.hasOwn(b.consumers,k))visit(b.id)}
+ if(key)visit(key);
+ if(byGroup.has(key))for(const k of Object.keys(byGroup.get(key).consumers))active.add(k);
+ $('pick').value=byGroup.has(key)?key:'';
+ for(const el of $('rates').children)el.setAttribute('aria-pressed',String(el.dataset.id===(key||'')));
+ let s=byGroup.get(key);
+ if(s){
+  $('selection').textContent=title(s.name)+' · '+s.count+' machines · '+fmt(num(s.rate))+'/min';
+  $('detail').textContent=Object.entries(s.inputs).map(([m,r])=>title(m)+' '+fmt(num(r))+'/min').join('   +   ')||'From deposit · '+s.bounds.width+' × '+s.bounds.height+' tiles';
+ }else{
+  $('selection').textContent=key?label(targets.find(t=>t.id===key).name)+' supply chain':'All production banks';
+  $('detail').textContent=(key?active.size-1:banks.length)+' banks · '+(key?'Shared inputs highlighted':fmt(entities.length)+' placed entities · '+data.recipes+' recipes');
+ }
+ draw()
+}
+function identify(ev){
+ const r=cv.getBoundingClientRect(),px=ev.clientX-r.left,py=ev.clientY-r.top;
+ const x=Math.floor((px-X)/S),y=Math.floor((py-Y)/S);
+ const obj=x<0||x>=data.width||y<0||y>=data.height?null:grid.get(y*data.width+x);
+ return {x,y,px,py,obj}
+}
+cv.addEventListener('wheel',e=>{e.preventDefault();const a=identify(e);zoom(Math.exp(-e.deltaY*.0015),a.px,a.py)},{passive:false});
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,X,Y};$('tip').hidden=true};
+cv.onpointermove=e=>{
+ if(drag){X=drag.X+e.clientX-drag.x;Y=drag.Y+e.clientY-drag.y;draw();return}
+ const {x,y,px,py,obj}=identify(e);$('tip').hidden=!obj;if(!obj)return;
+ const [,proto,,a,b,w,h,,,bank,item,,loads]=obj;
+ const row=byGroup.get(bank);
+ $('tip').textContent=title(proto)+'  ('+a+', '+b+')'+(row?'\n'+label(row.name)+' · '+row.count+' units':'')+
+  (item?'\n'+title(item):'')+Object.entries(loads).map(([l,v])=>'\n'+title(l)+'  '+fmt(v)+'/min').join('');
+ $('tip').style.left=Math.max(2,Math.min(W-244,px+14))+'px';$('tip').style.top=Math.max(2,Math.min(H-127,py+12))+'px'
+};
+cv.onpointerleave=()=>{$('tip').hidden=true};
+cv.onpointerup=e=>{
+ if(drag&&Math.hypot(drag.x-e.clientX,drag.y-e.clientY)<5){
+  const a=identify(e);const id=a.obj?.[9]||a.obj?.[11]?.[0]?.[0];
+  trace(!id||id===focus?null:id)
+ }
+ drag=null
+};
+cv.onpointercancel=()=>{drag=null};
+for(const b of banks){
+ b.center=b.bounds.y+b.bounds.height/2;
+}
+$('pick').add(new Option('All banks',''));
+for(const b of banks)$('pick').add(new Option(label(b.name)+' · '+b.count+' units',b.id));
+$('pick').onchange=e=>{
+ const k=e.target.value;trace(k||null);fit();if(!k)return;
+ const b=byGroup.get(k).bounds;S=Math.min(W/(b.width+10),H/(b.height+6),48);
+ X=(W-S*b.width)/2-S*b.x;Y=(H-S*b.height)/2-S*b.y;draw()
+};
+$('fit').onclick=fit;$('more').onclick=()=>zoom(1.4);$('less').onclick=()=>zoom(.71);
+$('wires').onchange=draw;
+$('subtitle').textContent='FACTORIO EDA   /   Base '+data.version;
+const verified=measurement?.passed;
+$('history').hidden=!measurement;
+if(measurement){
+ $('history').onclick=()=>$('runs').showModal();
+ const rows=measurement.demo_minutes;
+ if(rows){
+  const levels=Math.ceil(Math.max(...rows.flat())/50)*50||50;
+  const x=i=>42+i*612/(rows.length-1),y=n=>196-174*n/levels;
+  let svg='';
+  for(let n=0;n<=levels;n+=levels/4){
+   svg+='<path stroke="#34444e" d="M42 '+y(n)+'H654"/><text x="34" y="'+(y(n)+4)+'" text-anchor="end">'+n+'</text>'
+  }
+  for(let i=0;i<rows.length;i++)if(!i||(i+1)%5===0||i===rows.length-1)
+   svg+='<text x="'+x(i)+'" y="215" text-anchor="middle">'+(i+1)+'</text>';
+  targets.forEach((t,j)=>{
+   const points=rows.map((r,i)=>x(i)+','+y(r[j])).join(' ');
+   svg+='<polyline stroke="'+hue(t.name)+'" stroke-width="2.5" fill="none" points="'+points+'"/>';
+  });
+  $('ramp').innerHTML='<p>Demo save · packs collected each minute from cold start</p><svg viewBox="0 0 680 225" fill="#acbec9" font-size="12" role="img" aria-label="Actual output per minute during the demonstration save">'+svg+'</svg>'
+ }
+ const h=measurement.warmup_ticks/3600, delta=measurement.window_ticks/3600;
+ const table=document.createElement('table');
+ const header=table.insertRow();
+ header.insertCell().textContent='Game min';
+ for(const t of targets){
+  const cell=header.insertCell();cell.textContent=label(t.name);cell.style.color=hue(t.name)
+ }
+ for(let i=0;i<measurement.windows;i++){
+  const r=table.insertRow();
+  r.insertCell().textContent=(h+i*delta)+'–'+(h+(i+1)*delta);
+  for(const target of measurement.targets)r.insertCell().textContent=fmt(target.counts[i])
+ }
+ $('samples').textContent='Separate blueprint test · packs per '+delta+'-minute window';
+ $('samples').appendChild(table)
+}
+$('state').textContent=verified?'● Throughput verified':measurement?'Throughput below target':'Planned rates';
+const rateOf=t=>measurement?.targets.find(r=>r.id===t.id)?.measured_per_minute??t.rate;
+for(const target of [null,...targets]){
+ const b=document.createElement('button'),k=target?.id||'';
+ b.type='button';b.dataset.id=k;b.style.setProperty('--hue',target?hue(target.name):'#f2f5f6');
+ const rate=target?rateOf(target):targets.reduce((s,t)=>s+rateOf(t),0);
+ const text=document.createElement('span');text.textContent=target?label(target.name):'Combined';
+  const small=document.createElement('small');small.textContent=targets.every(t=>t.name.endsWith('science-pack'))?'packs/min':'items/min';text.append(document.createElement('br'),small);
+ const value=document.createElement('b');value.textContent=fmt(rate);b.append(value,text);
+ b.onclick=()=>{trace(k&&k!==focus?k:null);fit()};$('rates').append(b)
+}
+for(const [key,v] of Object.entries(data.machines)){
+ const d=document.createElement('div');d.innerHTML='<b>'+v+'</b><small>'+({'electric-mining-drill':'Miners','electric-furnace':'Furnaces','assembling-machine-2':'Assemblers'}[key]||key)+'</small>';$('counts').append(d)
+}
+const demand=document.createElement('span');demand.className='soft';demand.textContent='Demand';$('feed').append(demand);
+for(const [name,b,v] of patches){
+ const d=document.createElement('div');d.innerHTML='<small>'+title(name)+'</small><b style="color:'+hue(name)+'">'+fmt(v)+'/min</b>';$('feed').append(d)
+}
+$('test').textContent=measurement?measurement.windows+' × '+measurement.window_ticks/3600+' min measured after '+measurement.warmup_ticks/3600+' min warmup · '+(measurement.peaceful?'Peaceful · ':'')+'External power':'Design rates · External power';
+$('dims').textContent=data.width+' × '+data.height+' tiles · '+data.wires.length+' wire links';
+$('blue').onclick=()=>{$('code').value=data.bp;$('export').showModal()};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(data.bp);$('copy').textContent='Copied'}catch{$('code').select();document.execCommand('copy')}};
+$('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data.bp],{type:'text/plain'}));a.download='science-blueprint.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
+for(const [key,count] of Object.entries(data.bill)){
+ const d=document.createElement('div');d.style.cssText='display:flex;justify-content:space-between;gap:38px;margin:10px 0';d.textContent=title(key);
+ const v=document.createElement('strong');v.textContent=fmt(count);d.append(v);$('items').append(d)
+}
+$('bill').onclick=()=>$('inventory').showModal();
+window.onkeydown=e=>{if(e.key==='Escape')trace(null);if(e.key.toLowerCase()==='f')fit()};
+new ResizeObserver(fit).observe(cv);fit();trace(null);
+</script>
+</html>

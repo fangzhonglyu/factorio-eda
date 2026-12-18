@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "surface": "nauvis",
+  "size": [80, 80],
+  "blocked": [],
+  "patches": [],
+  "supplies": [
+    {"id":"copper","type":"item","name":"copper-ore","per_minute":20,"tile":[0,0]},
+    {"id":"iron","type":"item","name":"iron-plate","per_minute":20,"tile":[0,10]}
+  ],
+  "targets": [
+    {"id":"out","type":"item","name":"inserter","per_minute":5,"tile":[79,20]}
+  ]
+}

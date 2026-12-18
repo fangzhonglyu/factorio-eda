@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "surface": "nauvis",
+  "size": [48, 32],
+  "quality_cap": "rare",
+  "blocked": [],
+  "patches": [],
+  "supplies": [
+    {"id":"plates","type":"item","name":"copper-plate","per_minute":100,"tile":[0,16]}
+  ],
+  "targets": [
+    {"id":"standard","type":"item","name":"copper-cable","per_minute":180,"tile":[47,6]},
+    {"id":"upgraded","type":"item","name":"copper-cable","quality":"uncommon","per_minute":18,"tile":[47,16]},
+    {"id":"precision","type":"item","name":"copper-cable","quality":"rare","per_minute":2,"tile":[47,26]}
+  ]
+}
