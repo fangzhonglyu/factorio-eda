@@ -48,7 +48,7 @@ and requires another synthesis run.
 
 ## Specify quality and supplies
 
-The [cable map](../examples/space-age/graded-cable.json) has one external supply,
+The [cable map](../../examples/space-age/graded-cable.json) has one external supply,
 three output terminals and a rare quality cap. Each target and optional supply has
 an exact item `quality` defaulting to `normal`. A supply's `per_minute` is an upper
 bound. A target's is an exact expected delivery rate. Fluids are ungraded.
@@ -85,11 +85,11 @@ outlets or allow recipes that consume the residual, as in the rare plate case.
 
 To measure the distribution independently of logistics, run
 `python -m benchmarks.quality .tools/factorio` after `make synthesis`. The
-[fixture](../benchmarks/quality.lua) reads the exported module requests, supplies
+[fixture](../../benchmarks/quality.lua) reads the exported module requests, supplies
 100 copies of the selected assembler with plates and samples the output inventory
 in an isolated world. It checks proportions using six standard deviations with
 one roll per two cables, and records counts in
-[quality-measurements.json](../build/quality-measurements.json). This is a
+`build/quality-measurements.json`. This is a
 statistical check of the recipe and equipment. It does not test physical sorting
 or the throughput of an automatically generated layout.
 

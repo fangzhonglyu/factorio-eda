@@ -11,7 +11,7 @@ python -m factorio_eda discover build/technology/base/library.json \
     --output build/advanced
 ```
 
-The [transport comparison](../build/transport/index.html) includes ten
+The transport comparison (`build/transport/index.html`) includes ten
 automatically generated layouts. Pick a checkpoint to inspect its connections
 and copy its import string. The examples require external power, metered inputs
 and clear outputs. The footprint includes the local power poles and transport
@@ -20,29 +20,29 @@ entities. It excludes the external feed, collection and power generation systems
 - `make transport` builds the ten checkpoints, strings and an unmeasured viewer.
 - `make verify-transport` rebuilds them and runs each blueprint in a clean
   Factorio world. It measures three one-minute windows after a one-minute
-  warmup and records [the complete results](../build/transport/comparison.json).
+  warmup and records the complete results (`build/transport/comparison.json`).
 - `make verify` runs the main suite independently, including static tests of
   the extended search. It does not repeat these ten longer simulations.
 
 ## Results on Factorio 2.0.77
 
 All cases use normal-quality assembling machine 2s with no modules or research
-bonuses. The [benchmark](../benchmarks/transport.py) supplies only the requested
+bonuses. The [benchmark](../../benchmarks/transport.py) supplies only the requested
 production graph, equipment constraints and feature settings. It keeps candidates
 covering the entire graph, so a partial solution cannot win by using fewer tiles.
 
 | Import string | Footprint | Tiles | Long arms | Tunnel pairs | Mixed belts | Output/min in each window |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Science, surface](../build/transport/surface.txt) | 5 × 7 | 35 | 0 | 0 | 0 | 9 |
-| [Science, long reach](../build/transport/long.txt) | 3 × 8 | 24 | 1 | 0 | 0 | 9 |
-| [Science, two input lanes](../build/transport/dual.txt) | 3 × 7 | 21 | 0 | 0 | 1 | 9 |
-| [Science, compact](../build/transport/compact.txt) | 3 × 6 | 18 | 2 | 0 | 1 | 9 |
-| [Four assemblers, surface](../build/transport/array-surface.txt) | 25 × 5 | 125 | 0 | 0 | 0 | 36 |
-| [Four assemblers, crossings](../build/transport/array-tunnels.txt) | 13 × 9 | 117 | 0 | 2 | 0 | 36 |
-| [Four assemblers, compact](../build/transport/array-compact.txt) | 6 × 12 | 72 | 8 | 0 | 2 | 18 + 18 |
-| [Circuits, compact](../build/transport/circuits-compact.txt) | 9 × 11 | 99 | 0 | 0 | 1 | 180 |
-| [Circuits, all three features](../build/transport/circuits-combined.txt) | 13 × 9 | 117 | 2 | 2 | 2 | 90 + 90 |
-| [Four circuit units, express belts](../build/transport/circuits-row.txt) | 36 × 11 | 396 | 0 | 0 | 1 | 720 |
+| Science, surface (`build/transport/surface.txt`) | 5 × 7 | 35 | 0 | 0 | 0 | 9 |
+| Science, long reach (`build/transport/long.txt`) | 3 × 8 | 24 | 1 | 0 | 0 | 9 |
+| Science, two input lanes (`build/transport/dual.txt`) | 3 × 7 | 21 | 0 | 0 | 1 | 9 |
+| Science, compact (`build/transport/compact.txt`) | 3 × 6 | 18 | 2 | 0 | 1 | 9 |
+| Four assemblers, surface (`build/transport/array-surface.txt`) | 25 × 5 | 125 | 0 | 0 | 0 | 36 |
+| Four assemblers, crossings (`build/transport/array-tunnels.txt`) | 13 × 9 | 117 | 0 | 2 | 0 | 36 |
+| Four assemblers, compact (`build/transport/array-compact.txt`) | 6 × 12 | 72 | 8 | 0 | 2 | 18 + 18 |
+| Circuits, compact (`build/transport/circuits-compact.txt`) | 9 × 11 | 99 | 0 | 0 | 1 | 180 |
+| Circuits, all three features (`build/transport/circuits-combined.txt`) | 13 × 9 | 117 | 2 | 2 | 2 | 90 + 90 |
+| Four circuit units, express belts (`build/transport/circuits-row.txt`) | 36 × 11 | 396 | 0 | 0 | 1 | 720 |
 
 The combined circuit candidate is selected specifically to exercise all three
 features. The smaller circuit candidate has one output. Each delivers the same
@@ -52,8 +52,8 @@ are far apart.
 ## Shared pickups and mirrored pairs
 
 Run `python -m benchmarks.transport --pickups --simulate` with both technology
-libraries installed. The [viewer](../build/cell-study/index.html) and
-[measurements](../build/cell-study/comparison.json) cover the eight additional
+libraries installed. The viewer (`build/cell-study/index.html`) and
+measurements (`build/cell-study/comparison.json`) cover the eight additional
 cases below. Each output rate was measured in three successive one-minute
 windows after a one-minute warmup on Factorio 2.0.77. The test fixture meters
 inputs at the cell boundary and empties the output belts. Rows use normal
@@ -61,14 +61,14 @@ quality unless marked rare.
 
 | Import string | Footprint | Tiles | Belt terminal tiles | Output/min in each window |
 | --- | ---: | ---: | ---: | ---: |
-| [One shared pickup](../build/cell-study/shared.txt) | 3 × 5 | 15 | 2 | 9 packs |
-| [Mirrored pair](../build/cell-study/pair.txt) | 9 × 3 | 27 | 2 | 18 packs |
-| [Four straight copies](../build/cell-study/inline.txt) | 20 × 3 | 60 | 8 | 36 packs |
-| [Two mirrored pairs](../build/cell-study/folded.txt) | 18 × 3 | 54 | 4 | 36 packs |
-| [Opposing inputs](../build/cell-study/opposed.txt) | 13 × 6 | 78 | 3 | 36 packs |
-| [Continuous input and output belts](../build/cell-study/through.txt) | 12 × 7 | 84 | 2 | 36 packs |
-| [Fast circuit row](../build/cell-study/fast-row.txt) | 36 × 11 | 396 | 3 | 720 circuits |
-| [Two mirrored pairs, Space Age](../build/cell-study/rare-pair-row.txt) | 18 × 3 | 54 | 4 | 36 rare packs |
+| One shared pickup (`build/cell-study/shared.txt`) | 3 × 5 | 15 | 2 | 9 packs |
+| Mirrored pair (`build/cell-study/pair.txt`) | 9 × 3 | 27 | 2 | 18 packs |
+| Four straight copies (`build/cell-study/inline.txt`) | 20 × 3 | 60 | 8 | 36 packs |
+| Two mirrored pairs (`build/cell-study/folded.txt`) | 18 × 3 | 54 | 4 | 36 packs |
+| Opposing inputs (`build/cell-study/opposed.txt`) | 13 × 6 | 78 | 3 | 36 packs |
+| Continuous input and output belts (`build/cell-study/through.txt`) | 12 × 7 | 84 | 2 | 36 packs |
+| Fast circuit row (`build/cell-study/fast-row.txt`) | 36 × 11 | 396 | 3 | 720 circuits |
+| Two mirrored pairs, Space Age (`build/cell-study/rare-pair-row.txt`) | 18 × 3 | 54 | 4 | 36 rare packs |
 
 The optional `--shared-pickups` search tries two incoming materials at the same
 site. They must share a machine, direction and pickup tile. The fast inserter

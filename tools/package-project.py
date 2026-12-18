@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = (
-    ".gitignore README.md MACOS.md Makefile start-macos.command environment.yml "
+    ".gitignore README.md Makefile start-macos.command environment.yml "
     "requirements.lock conda-linux-64.lock pyproject.toml tools docs benchmarks examples "
     "tests factorio_eda"
 ).split()

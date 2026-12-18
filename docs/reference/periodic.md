@@ -2,7 +2,7 @@
 
 The periodic search treats a layout as a finite part of a repeating pattern.
 It can change contacts across a seam and stop one row before its neighbor.
-Use the [viewer](../build/periodic/index.html) to select **Iron25 split**.
+Use the viewer (`build/periodic/index.html`) to select **Iron25 split**.
 The A and B controls highlight the 13 upper and 12 lower furnace positions.
 The ore pickup reaches one tile from the upper row and two from the lower
 row. The plate inserters do the reverse.
@@ -32,7 +32,7 @@ external power and routing to the original map.
 
 ## Matched comparison
 
-The [benchmark](../benchmarks/periodic.py) runs each backend on the same
+The [benchmark](../../benchmarks/periodic.py) runs each backend on the same
 mapped graph with the same equipment, copy cap, beam and retained variant
 count. It keeps only candidates covering every machine. Search budgets
 are algorithm specific. The figures below compare the **smallest retained
@@ -51,7 +51,7 @@ An empty result means the bounded search returned no match.
 | 4 science assemblers | 4 | 54 | 60 | 54 |
 | 2 circuit groups | 3 | 198 | 198 | 198 |
 
-The [search results](../build/periodic/searches.json) record all retained
+The search results (`build/periodic/searches.json`) record all retained
 full-graph costs for these cases. The comparison includes different port
 locations and directions. External belt costs can change the winner.
 
@@ -60,22 +60,22 @@ locations and directions. External belt costs can change the winner.
 Factorio 2.0.77 imported each of the following periodic blueprints into
 a clean world. The harness metered every input, waited 120 seconds, then
 checked each outlet in three 120-second windows. The rates were the same
-in all three windows. The [report](../build/periodic/comparison.json)
+in all three windows. The report (`build/periodic/comparison.json`)
 includes counts by terminal and lane bindings. These runs use normal
 equipment and normal items. The test suite separately checks rare input
 filters and bindings on Space Age data.
 
 | Import string | Footprint | Belt terminals | Output/min |
 | --- | ---: | ---: | ---: |
-| [12 furnaces](../build/periodic/iron12.txt) | 18 × 10 | 2 | 450 plates |
-| [13 furnaces](../build/periodic/iron13.txt) | 21 × 10 | 2 | 487.5 plates |
-| [24 furnaces](../build/periodic/iron24.txt) | 36 × 10 | 2 | 900 plates |
-| [25 furnaces, opposed feeds](../build/periodic/iron25-split.txt) | 39 × 10 | 4 | 937.5 plates |
-| [25 furnaces, dense grid](../build/periodic/iron25-dense.txt) | 15 × 25 | 10 | 937.5 plates |
-| [Science, two terminals](../build/periodic/science-two.txt) | 10 × 6 | 2 | 36 packs |
-| [Science, four terminals](../build/periodic/science-four.txt) | 18 × 3 | 4 | 36 packs |
-| [Science, staggered](../build/periodic/science-shift.txt) | 11 × 6 | 4 | 36 packs |
-| [Two circuit groups](../build/periodic/circuits.txt) | 11 × 18 | 3 | 360 circuits |
+| 12 furnaces (`build/periodic/iron12.txt`) | 18 × 10 | 2 | 450 plates |
+| 13 furnaces (`build/periodic/iron13.txt`) | 21 × 10 | 2 | 487.5 plates |
+| 24 furnaces (`build/periodic/iron24.txt`) | 36 × 10 | 2 | 900 plates |
+| 25 furnaces, opposed feeds (`build/periodic/iron25-split.txt`) | 39 × 10 | 4 | 937.5 plates |
+| 25 furnaces, dense grid (`build/periodic/iron25-dense.txt`) | 15 × 25 | 10 | 937.5 plates |
+| Science, two terminals (`build/periodic/science-two.txt`) | 10 × 6 | 2 | 36 packs |
+| Science, four terminals (`build/periodic/science-four.txt`) | 18 × 3 | 4 | 36 packs |
+| Science, staggered (`build/periodic/science-shift.txt`) | 11 × 6 | 4 | 36 packs |
+| Two circuit groups (`build/periodic/circuits.txt`) | 11 × 18 | 3 | 360 circuits |
 
 In the 39 × 10 furnace layout, feed the upper of the two central belts
 from both ends. From the west supply 450 ore/min. From the east supply
@@ -86,7 +86,7 @@ or a downstream merger is outside this footprint.
 
 ## Search and limitations
 
-1. The [search](../factorio_eda/structures/periodic.py) enumerates machine
+1. The [search](../../factorio_eda/structures/periodic.py) enumerates machine
    positions from graph contacts. Internal direct insertion reserves sites
    on those machines. A bounded beam retains alternative assignments of
    external contacts, including parallel arms and two filtered inputs on

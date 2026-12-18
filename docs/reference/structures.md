@@ -38,8 +38,8 @@ It contains no item-specific arrangement, machine ratio or circuit layout.
 | Medium poles | 4 | 6 |
 | Mean machine load | 100% | 83.33% |
 | Circuits/min measured in three windows | 180, 180, 180 | 180, 180, 180 |
-| Local layout | [Inspector](../build/structures/shared/index.html) | [Inspector](../build/structures/dedicated/index.html) |
-| Factorio import string | [Shared](../build/structures/shared/first.txt) | [Dedicated](../build/structures/dedicated/first.txt) |
+| Local layout | Inspector (`build/structures/shared/index.html`) | Inspector (`build/structures/dedicated/index.html`) |
+| Factorio import string | Shared (`build/structures/shared/first.txt`) | Dedicated (`build/structures/dedicated/first.txt`) |
 
 Both cells need external power, 270 copper plates/min and 180 iron plates/min.
 Use the colored terminals in the inspector to distribute the plates across
@@ -50,11 +50,11 @@ aggregates two outgoing transfers on a single belt. Reaching the two original
 
 ### Keeping two outputs independent
 
-The [separate-output cell](../build/structures/balanced/index.html) uses
+The separate-output cell (`build/structures/balanced/index.html`) uses
 assembling machine 3s and includes four iron smelters. It needs 270 copper
 plates, 144 iron ore and 36 additional iron plates per minute, split evenly
 between its two halves. Each half has its own input belts. Its
-[blueprint](../build/structures/balanced/first.txt) exposes two 90/min outputs.
+blueprint (`build/structures/balanced/first.txt`) exposes two 90/min outputs.
 
 In the first shared-feed trial a pair of nominally identical branches delivered
 93 and 87 circuits/min. A saturated upstream inserter can take items before the
@@ -104,13 +104,13 @@ Rebuilding without simulation produces an unmeasured viewer.
 
 ## What the search does
 
-1. [Group discovery](../factorio_eda/structures/groups.py) grows connected subsets,
+1. [Group discovery](../../factorio_eda/structures/groups.py) grows connected subsets,
    prioritizing heavier transfers. A producer that serves an internal consumer
    must bring its other consumers along. This avoids relying on an uncontrolled
    split between direct insertion and a belt. Graph matching preserves operation,
    grade, load, prototype, directed transfer rates and the material at each external
    port. External transfer IDs can differ between occurrences.
-2. [Geometric search](../factorio_eda/structures/search.py) enumerates contacts
+2. [Geometric search](../../factorio_eda/structures/search.py) enumerates contacts
    along opposing faces. The required overlap is the ceiling of the assigned
    rate divided by the inserter reservation. It prunes partial placements by area
    and alignment, then assigns remaining item ports to reachable faces. A bounded
@@ -125,7 +125,7 @@ Rebuilding without simulation produces an unmeasured viewer.
    while the opposite faces share a service aisle. For variable spacing,
    `pitch` has a null entry on that axis. `unit_origins` gives the exact
    machine group origins in tiles, in the same order as `units`.
-4. [Physical realization](../factorio_eda/structures/physical.py) tries both
+4. [Physical realization](../../factorio_eda/structures/physical.py) tries both
    directions for straight tracks and can split a track to expose ports at
    opposite ends. Ports use distinct perimeter tiles or explicit lanes of
    the same tile. A lane may accept a
@@ -168,7 +168,7 @@ The search reports unmatched singleton IDs under `fallback`. A missing
 candidate or a limited search budget does not establish infeasibility. No
 choice in this catalog commits the original checkpoint to a physical location.
 
-The [graded cable example](../build/structures/quality/index.html) uses exact
+The graded cable example (`build/structures/quality/index.html`) uses exact
 whitelist filters for normal, uncommon and rare cable. The headless fixture
 checks filters after building the blueprint and drains each terminal by grade.
 Run the following to see strict per-window counts. A random quality yield can

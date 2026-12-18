@@ -33,7 +33,7 @@ stage carries a `PassInfo` record with algorithm, version and string option pair
 The reference binds library schema, game version and mod profile. A checkpoint
 embeds its problem so moving the source map will not break a run.
 
-The frozen records live in [database/records.py](../factorio_eda/database/records.py).
+The frozen records live in [database/records.py](../../factorio_eda/database/records.py).
 Construct a candidate with `with_stage`. This retains upstream records by reference,
 replaces the specified result and drops later stages and their provenance.
 Validate at the pass boundary. A failed candidate leaves its parent untouched.

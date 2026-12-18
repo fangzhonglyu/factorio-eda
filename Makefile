@@ -11,9 +11,13 @@ EQUIPMENT := --machines electric-mining-drill electric-furnace assembling-machin
 .PHONY: help env engine technology synthesis checkpoints viewer test lint verify transport verify-transport tracks verify-tracks periodic verify-periodic
 
 help:
-	@echo "make env          create the locked factorio-eda Conda environment"
-	@echo "make engine       install the headless engine locally"
-	@echo "make technology   extract both game profiles"
+	@echo "Studio  |  See README.md for setup and examples/README.md for demos"
+	@echo "make env          create the factorio-eda Conda environment, then activate it"
+	@echo "make engine       install the local headless engine on Linux x86-64"
+	@echo "make serve        start Studio on localhost (PORT=8765), extracting game data on first use"
+	@echo "make technology   refresh the base and Space Age libraries from Factorio"
+	@echo ""
+	@echo "Command line, benchmarks and development  |  See docs/README.md"
 	@echo "make synthesis    solve the circuit and Space Age quality examples"
 	@echo "make structures   discover and inspect locally routed cells from synthesized graphs"
 	@echo "make transport    compare local transport strategies using existing technology"
@@ -38,7 +42,6 @@ help:
 	@echo "make checkpoints  build example design checkpoints"
 	@echo "make viewer       generate build/viewer.html without running the engine"
 	@echo "make dashboard    build the offline replay and visualization index at build/index.html"
-	@echo "make serve        launch the interactive design workspace on localhost (PORT=8765)"
 	@echo "make test         run offline tests and any available integration tests"
 	@echo "make verify       rebuild both libraries, check maps, lint and run tests"
 
@@ -48,7 +51,7 @@ env:
 engine:
 	tools/fetch-engine.sh
 
-technology:
+technology $(EXPANSION):
 	$(PYTHON) -m factorio_eda extract --engine "$(ENGINE)"
 
 synthesis:
@@ -70,7 +73,7 @@ viewer: checkpoints
 dashboard:
 	$(PYTHON) -m factorio_eda.visualization.dashboard
 
-serve:
+serve: $(EXPANSION)
 	$(PYTHON) -m factorio_eda.visualization.server --port "$(PORT)" --engine "$(ENGINE)"
 
 transport:

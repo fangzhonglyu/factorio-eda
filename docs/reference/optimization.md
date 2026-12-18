@@ -1,10 +1,10 @@
 # Construction and footprint optimization
 
-The current [belt benchmark](../factorio_eda/nauvis/README.md) requires physical routes. The historical seed-77 experiments below use logistic robots. Their footprint numbers do not establish belt-routing feasibility.
+The current [belt benchmark](../../factorio_eda/nauvis/README.md) requires physical routes. The historical seed-77 experiments below use logistic robots. Their footprint numbers do not establish belt-routing feasibility.
 
-Use the [comparison viewer](../build/nauvis-opt/index.html) to rank the measured
+Use the comparison viewer (`build/nauvis-opt/index.html`) to rank the measured
 Nauvis layouts by build materials, item count or space. Select a row for the
-save, map and blueprint. The [data](../build/nauvis-opt/comparison.json) includes
+save, map and blueprint. The data (`build/nauvis-opt/comparison.json`) includes
 the tuning parameters, full bill and individual delivery windows for every
 attempt, including failures.
 
@@ -22,12 +22,12 @@ more packs earns no credit. This test measures a finite interval.
 ## Interleaved production cells
 
 Run `make legacy-robot-compact` after `make verify-nauvis`. To use the previously
-verified packed rows for the [comparison](../build/nauvis-rows/index.html),
+verified packed rows for the comparison (`build/nauvis-rows/index.html`),
 run `make legacy-robot-compact NAUVIS_REFERENCE=build/nauvis-compact/packed`.
 
 The earlier 18 × 14 repeat scheduled a four-tile utility strip and two
 two-tile material handling strips around twelve 3 × 3 machines. The
-[cell solver](../factorio_eda/nauvis/cell.py) searches for a mirror-symmetric
+[cell solver](../../factorio_eda/nauvis/cell.py) searches for a mirror-symmetric
 packing on a tile grid with CP-SAT. It chooses machine centers, two disjoint
 arm/chest pairs per machine, a covering pair of beacons and a substation.
 The smaller repeat occupies 178 of 180 tiles. A 12-tile-high repeat includes
@@ -52,8 +52,8 @@ family of layouts. A smaller feasible design may exist.
 | Build items including robots | 8,900 | 8,909 |
 | Minimum of 24 samples, packs/min | 63 | 72 |
 
-For the static [production render](../build/nauvis-rows/interlock/core.png)
-and [full site](../build/nauvis-rows/interlock/site.png), install Firefox,
+For the static production render (`build/nauvis-rows/interlock/core.png`)
+and full site (`build/nauvis-rows/interlock/site.png`), install Firefox,
 run `tools/fetch-nauvis-art.sh` once and then `make render-nauvis`.
 The script streams the 1.38 GB official Linux demo and retains the needed
 sprite directories under .tools. It also downloads the wiki illustration of
@@ -65,7 +65,7 @@ To render a detail at 32 pixels per tile, use
 
 ## Earlier compact production on the same terrain
 
-The [same-scale comparison](../build/nauvis-compact/index.html) compares the
+The same-scale comparison (`build/nauvis-compact/index.html`) compares the
 previous Footprint trim result with the new packed result. Both have the
 same 446 production machines, 58 drills, seven pumpjacks, lake intake and
 six output positions. Both start with empty belts. The packed result uses
@@ -83,7 +83,7 @@ six output positions. Both start with empty belts. The packed result uses
 | Build items | 10,410 | 8,900 |
 | Lowest measured packs/min | 72 | 63 |
 
-The [packer](../factorio_eda/nauvis/compact.py) measures each fluid row,
+The [packer](../../factorio_eda/nauvis/compact.py) measures each fluid row,
 including its pipe headers and utility aisle. It tries both orders of the
 rows, aligns their outline with eight or nine bands of mirrored 18 × 14
 cells and enumerates ordered science rows. Each available site has a
@@ -98,7 +98,7 @@ The two trials use different southern limits. The first keeps the rows
 north of the map origin. Allowing them to extend toward the last output
 saved 24 belt tiles but gave only 54 and 48 utility packs in minutes 9
 and 10. Enable **Include failed replays** to inspect this candidate.
-The engine measurements are in [comparison.json](../build/nauvis-compact/comparison.json).
+The engine measurements are in `build/nauvis-compact/comparison.json`.
 
 ## Earlier construction sweep
 
@@ -107,11 +107,11 @@ source and test harness.
 
 | Layout | Estimated solid inputs | Items to deploy | Entities | Occupied tiles | Bounds | Lowest packs/min |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Reference](../build/nauvis-science/index.html) | 5,390,830 | 16,947 | 6,703 | 19,307 | 301 × 288 | 64 |
-| [Shared](../build/nauvis-opt/shared/index.html) | 1,179,304 | 11,404 | 5,224 | 14,783 | 301 × 252 | 60 |
-| [Economical trim](../build/nauvis-opt/economical-trim/index.html) | 830,329 | 11,707 | 5,878 | 16,546 | 301 × 266 | 60 |
-| [Small](../build/nauvis-opt/small/index.html) | 2,237,010 | 11,786 | 5,124 | 14,496 | 301 × 252 | 69 |
-| [Footprint trim](../build/nauvis-opt/footprint-trim/index.html) | 3,526,032 | 10,410 | 4,846 | 13,402 | 301 × 235 | 72 |
+| Reference (`build/nauvis-science/index.html`) | 5,390,830 | 16,947 | 6,703 | 19,307 | 301 × 288 | 64 |
+| Shared (`build/nauvis-opt/shared/index.html`) | 1,179,304 | 11,404 | 5,224 | 14,783 | 301 × 252 | 60 |
+| Economical trim (`build/nauvis-opt/economical-trim/index.html`) | 830,329 | 11,707 | 5,878 | 16,546 | 301 × 266 | 60 |
+| Small (`build/nauvis-opt/small/index.html`) | 2,237,010 | 11,786 | 5,124 | 14,496 | 301 × 252 | 69 |
+| Footprint trim (`build/nauvis-opt/footprint-trim/index.html`) | 3,526,032 | 10,410 | 4,846 | 13,402 | 301 × 235 | 72 |
 
 ## Metrics
 
@@ -150,7 +150,7 @@ python -m factorio_eda.nauvis.optimize --trials 3 --objective occupied
 python -m factorio_eda.nauvis.optimize --trials 16 --refine --resume
 ```
 
-The [search](../factorio_eda/nauvis/optimize.py) has two interleaved cell profiles, two earlier compact placement profiles, nine equipment profiles
+The [search](../../factorio_eda/nauvis/optimize.py) has two interleaved cell profiles, two earlier compact placement profiles, nine equipment profiles
 and three additional grid-alignment searches. It sizes machine counts using
 installed module speed, beacon coverage, arm load and a capacity reserve.
 Two reflected rows share beacons and a charging aisle. Long pipe spans

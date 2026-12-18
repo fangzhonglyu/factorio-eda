@@ -1,6 +1,6 @@
 # Sequential benchmark for the former fixed bus
 
-This document describes the archived fixed-bus layout. The [current compiler](../factorio_eda/nauvis/README.md) places and routes local belt connections directly. `make audit-sequential` still compares against the archived layout in build/nauvis-belts.
+This document describes the archived fixed-bus layout. The [current compiler](../../factorio_eda/nauvis/README.md) places and routes local belt connections directly. `make audit-sequential` still compares against the archived layout in build/nauvis-belts.
 
 The immediate goal is a one-way compiler in which each physical pass can be
 tested independently. Give competing implementations identical inputs,
@@ -10,11 +10,11 @@ No downstream pass changes an earlier decision during a run.
 ## What the six-science run actually does
 
 There are two placement paths in the repository. The small-map
-[floorplanner](../factorio_eda/floorplan/place.py) seeds macros using their
+[floorplanner](../../factorio_eda/floorplan/place.py) seeds macros using their
 neighbors and anneals poses using pin distance, obstruction and congestion.
-Its [router](../factorio_eda/floorplan/router.py) searches directed paths and
+Its [router](../../factorio_eda/floorplan/router.py) searches directed paths and
 charges for turns and tunnels. It has restrictions on fanout, fluids and
-branch ratios. The seed-77 [belt compiler](../factorio_eda/nauvis/belts/__init__.py)
+branch ratios. The seed-77 [belt compiler](../../factorio_eda/nauvis/belts/__init__.py)
 uses a different placer and router. Results from one path do not demonstrate
 the capabilities of the other.
 
@@ -51,7 +51,7 @@ change the two row fronts, the corridor topology or the power policy.
 
 ## Controlled experiment implemented here
 
-The [track assignment interface](../factorio_eda/nauvis/belts/channels.py)
+The [track assignment interface](../../factorio_eda/nauvis/belts/channels.py)
 exposes immutable producer and consumer taps with coordinates, rates and
 fixed mine connections. The two assignment functions only return columns.
 The builder checks assignment completeness, the fixed connections and
@@ -64,7 +64,7 @@ conflicts inside a clearance gap. On the archived survey, seven orderings
 previously passed the estimate. Only four fit the actual 15-track budget.
 This bound applies to the current topology.
 
-The [benchmark](../benchmarks/sequential.py) builds both assignments for
+The [benchmark](../../benchmarks/sequential.py) builds both assignments for
 each surviving ordering. It checks that the two runs have the same machines,
 inserters, beacons, extraction, outputs and cycle rates. It rebuilds control
 wiring, fluid connections and power. Its independent trace checks the
@@ -103,14 +103,14 @@ Four observations matter for the redesign.
 4. Placement 106 with shorter laterals reached the static frontier. It
    delivered 57 production science packs in minute 9. The four-minute average
    of 66.75 would have concealed the failure. The verified frontier therefore
-   contains only the [fixed-row reroute](../build/sequential-audit/fixed-rows/index.html)
-   and [placement 126](../build/sequential-audit/shorten-126/index.html).
+   contains only the fixed-row reroute (`build/sequential-audit/fixed-rows/index.html`)
+   and placement 126 (`build/sequential-audit/shorten-126/index.html`).
 
 Use `make verify-bus-reference` to regenerate the measured reference. `make audit-sequential` evaluates the eight routes and checks
 existing measurements against reconstructed plans. `make verify-sequential`
 also runs Factorio on the fixed-placement alternative and static frontier.
 The threshold is 60 packs/min on each of six belts in **each** of minutes
-9–12. See [the machine-readable comparison](../build/sequential-audit/comparison.json).
+9–12. See the machine-readable comparison (`build/sequential-audit/comparison.json`).
 A failed exploratory replay is recorded and excluded. Verification requires
 a passing fixed-row reroute. The search is bounded and establishes no global optimum.
 

@@ -3,7 +3,7 @@
 Run the examples below from the repository root with the `factorio-eda`
 environment active. `make verify` rebuilds the libraries, runs the unit tests,
 generates fixtures and performs the in-game checks. Its last command writes a
-standalone [viewer](../build/viewer.html). Open the file directly in a browser.
+standalone viewer (`build/viewer.html`). Open the file directly in a browser.
 
 ## Inspect alternatives
 
@@ -64,7 +64,7 @@ python -m factorio_eda simulate "$library" build/checkpoints/smelter.json \
 ```
 
 The Python driver creates a private mod directory and temporary save. The
-[Lua fixture](../factorio_eda/verification/control.lua) imports the actual string,
+[Lua fixture](../../factorio_eda/verification/control.lua) imports the actual string,
 probes the cursor offset, seeds the specified ore rectangles and builds the
 blueprint at the expected map coordinates. It checks the entity count, prototype
 names, positions, assembler recipes, directional transport entities and underground

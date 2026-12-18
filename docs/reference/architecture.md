@@ -68,7 +68,7 @@ available when an obstacle, nonuniform resource patch or small demand prevents t
 
 ## First end-to-end gate
 
-Run the six circuit cases in [the benchmark manifest](../benchmarks/circuits.json).
+Run the six circuit cases in [the benchmark manifest](../../benchmarks/circuits.json).
 Start with plate inputs at test boundaries, then include mining and smelting. With
 normal quality, no modules or research bonuses and the conventional copper cable
 recipe, 180 circuits/min consume 180 iron plates/min and 540 cable/min, hence

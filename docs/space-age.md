@@ -1,6 +1,8 @@
 # Space Age in Studio
 
-Studio uses the installed Factorio 2.1.25 game for the recipe library, artwork, terrain generation and in-game tests on this Mac. Run `make technology` to regenerate the stock base and Space Age data. On macOS the default engine lookup prefers the Steam game over a local Linux launcher. An explicit `ENGINE=/path/to/factorio.app` selects a different installation.
+[Studio guide](studio.md) · [Tungsten works demo](../examples/README.md#tungsten-works) · [All guides](README.md)
+
+Studio uses the installed Factorio 2.1.25 game for the recipe library, artwork, terrain generation and in-game tests. Run `make technology` to regenerate the stock base and Space Age data. On macOS the default engine lookup prefers the Steam game over a local Linux launcher. An explicit `ENGINE=/path/to/factorio.app` selects a different installation.
 
 ## Vulcanus in Studio
 
@@ -44,9 +46,9 @@ Of 662 recipe records, 651 are production recipes, including hidden recycling pr
 
 The engine dump supplies quantities, multiple crafting categories, shared and independent roll probabilities, fractional recycling amounts and quality progression. Studio serves installed PNGs by known prototype names. Composite icons may use only their main layer. See [Wube's stock data](https://github.com/wube/factorio-data), [quality mechanics](https://wiki.factorio.com/Quality) and [surface conditions](https://lua-api.factorio.com/latest/types/SurfaceCondition.html).
 
-## Remaining physical work
+## Current limits and planned work
 
-- Connect Vulcanus extraction sites to the chosen factory footprint and verify the supply routes. Handle stone disposal, generation and utility sizing.
+- Connect Vulcanus extraction sites to the chosen factory footprint and verify the supply routes. Automate stone disposal and size utilities for the remote extraction equipment.
 - Extend placement, item filters, macro ports and game measurements to mixed-quality production and recycling.
 - Implement Fulgora scrap recovery, sorting and lightning protection, then Aquilo heating and cryogenic production. Keep using landing-pad supply assumptions.
 - Defer Gleba, platforms and shipping. Gleba will require timed spoilage, nutrient flow and restart checks.
