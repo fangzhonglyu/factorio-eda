@@ -1,37 +1,83 @@
 # Factorio EDA
 
-Turn a production target into a **Factorio blueprint**. Studio runs locally in your browser. Choose what to make per minute, see which machines and materials you need, then let Studio place the machines and route the belts and pipes. Run the design in Factorio to check what actually reaches the outputs.
+**A place-and-route compiler for Factorio.** It borrows algorithms from chip design to turn a map and a production spec into a blueprint, then runs the factory in-game to count what comes off each belt.
 
-[Install](#installation) · [Quick start](#quick-start) · [Try a demo](examples/README.md) · [Studio guide](docs/studio.md) · [All documentation](docs/README.md)
+[Install](#installation) · [Quick start](#quick-start) · [Blueprints](examples/README.md#blueprint-gallery) · [Studio guide](docs/studio.md) · [Compiler internals](docs/reference/architecture.md)
 
-![A row of foundries on Vulcanus with parallel belts, pipes, inserters and power lines](docs/images/vulcanus-foundries.png)
+![Compiler replay on Nauvis. Production rows move into place, the router clears conflicts, and Factorio measures six science belts.](docs/images/six-science.gif)
 
-*Part of a metallurgic science factory on Vulcanus, rendered in Studio with local Factorio artwork.*
+*The goal was one science pack per second on each of six belts. This animation replays the compiler trace for Nauvis seed 77 and 24 game minutes of belt counts from Factorio 2.1.25.*
 
-## What can I build?
+[Factory blueprint](examples/blueprints/six-science.txt) · [Map exchange string](examples/blueprints/nauvis-77-map.txt) · [Minute-by-minute deliveries](examples/blueprints/six-science.csv)
 
-- **Plan around a real base.** Import a save or generate a map. Studio reserves existing buildings and accounts for mining equipment already on a patch. Your original saves stay untouched.
-- **Reuse a production line.** Build on a blank map, then select an item in another factory’s flow graph to find saved designs that can supply it.
-- **Test a design before building it.** Inspect routing conflicts, try cheaper equipment or add solar power. Watch production and delivery in a temporary Factorio world, then replay how the layout came together.
+## Six sciences, no bots
 
-Studio builds normal-quality factories on **Nauvis** and **Vulcanus**. The [Space Age planner](docs/space-age.md) also covers recipes and quality on Fulgora, Gleba, Aquilo and space platforms.
+How do you fit **38 recipes** between the ore patches and six fixed output belts? The compiler used simulated annealing to try four layouts. Two had belt crossings it couldn’t resolve. A third left no room for a power pole near one of the rows.
+
+The first attempt to route the surviving layout’s **81 belt connections** produced **183 conflicts**. Each red dot in the replay marks a contested tile or underground crossing. The router tears out competing paths, raises the cost of using those tiles and tries again. The finished blueprint has **7,599 entities**, including 40 mining drills and 221 pairs of underground belts.
+
+Then the factory failed its first test.
+
+After an eight-minute warm-up, purple science averaged **63.75 packs/min** against a target of 60. The individual counts were **54, 66, 63 and 72**. The verifier checks every minute on every belt, and minute nine came up six packs short. In a longer replay of the same build, all six belts beat the target for the next 15 minutes straight.
+
+[Run the benchmark](examples/README.md#six-sciences-on-nauvis) · [How placement works](factorio_eda/nauvis/README.md#how-to-read-the-numbers) · [How the router handles congestion](docs/reference/routability.md)
+
+## Two ways to make 180 green circuits a minute
+
+The compiler can also discover small, repeatable layouts. Here it searched for ways to pass **540 copper cables per minute** directly from assembler to assembler, keeping every cable off the belts.
+
+![Two generated circuit factories at the same scale. The shared design has three cable assemblers feeding two circuit assemblers. The dedicated design uses four.](docs/images/circuit-layouts.png)
+
+The middle cable assembler on the left feeds **both** circuit assemblers. That layout uses one fewer machine and **38% less space**. Both designs delivered **180 circuits/min** for three consecutive minutes in Factorio.
+
+[Shared blueprint](examples/blueprints/circuits-shared.txt) · [Dedicated blueprint](examples/blueprints/circuits-dedicated.txt) · [How the compiler finds cells](docs/reference/structures.md#what-the-search-does)
+
+## Keeping the science line fed on Vulcanus
+
+<table>
+<tr>
+<td width="49%">
+
+<img src="docs/images/vulcanus-foundries.png" alt="Foundries, belts and pipes in a Vulcanus science factory rendered by Studio">
+
+</td>
+<td>
+
+The [Tungsten works](examples/README.md#tungsten-works) exports plates and carbide while consuming both to make metallurgic science.
+
+The science line needs **80 plates/min**. Another **60/min** must reach the export belt. The compiler puts circuit-controlled inserters on the shared line to limit how many plates the foundries take.
+
+[Editable design](examples/studio/tungsten-works.json) · [Blueprint](examples/studio/tungsten-works.txt)
+
+</td>
+</tr>
+</table>
+
+![Tungsten plate rates measured in Factorio. Over the last four minutes, the factory made 144 per minute, used 80 internally and delivered 60.](docs/images/tungsten-rates.svg)
+
+## Working in Studio
+
+- **Build around an existing base.** [Import a save](docs/studio.md#import-or-generate-a-map) and click unexplored chunks to load more land. Existing buildings reserve space and working drills claim the ore beneath them. Studio works on a private copy.
+- **Reuse a factory as a component.** Click a product in the recipe graph to find [saved factories that make it](docs/studio.md#macros-and-external-inputs-on-nauvis). Surplus becomes an output. A shortfall gets an input port.
+- **Steer the search.** Pin the factory center and belt endpoints, choose modules per recipe or let the placer [move rows away from congestion](docs/reference/routability.md#repacking-from-the-forecast). After routing, try cheaper equipment and add solar power.
+- **Explore Space Age.** Studio builds normal-quality factories on Nauvis and Vulcanus. The [recipe planner](docs/space-age.md#recipe-planner) models quality, productivity and recycling across all five planets and space platforms.
 
 ## Installation
 
-Use **Apple silicon macOS** or **x86-64 Linux** with Git, Conda, Make and a C++17 compiler. The project targets **Factorio 2.1.25 with Space Age**. See [setup and troubleshooting](docs/installation.md) for prerequisites and custom installation paths.
+Use **Factorio 2.1.25 with Space Age**, Git, Conda, Make and a C++17 compiler. See the [installation guide](docs/installation.md) for prerequisites, custom game paths and troubleshooting.
 
 ```sh
 git clone https://github.com/fangzhonglyu/factorio-eda.git
 cd factorio-eda
 ```
 
-**macOS** — Install Factorio with Space Age through Steam or in Applications, then run the launcher. It sets up the Conda environment on first use.
+**Apple silicon macOS** — Install the game through Steam or in Applications. The launcher creates the Conda environment on first use.
 
 ```sh
 ./start-macos.command
 ```
 
-**Linux** — Create the environment and install the local headless game once. Skip `make env` if the environment already exists.
+**Linux x86-64** — The first run needs the environment and the headless game. Skip `make env` if the environment already exists.
 
 ```sh
 make env
@@ -40,29 +86,20 @@ make engine
 make serve
 ```
 
-The first launch extracts the recipe libraries. When the server is ready, open **[Studio at 127.0.0.1:8765](http://127.0.0.1:8765/)**. Keep the terminal open and press Ctrl+C to stop. On Linux, future launches need only `conda activate factorio-eda` and `make serve` from the project directory.
+Open **[Studio on localhost](http://127.0.0.1:8765/)** once the game libraries finish extracting. Keep the terminal open. Ctrl+C stops the server.
 
 ## Quick start
 
-Start without a save. Plan for **120 gears per minute** with an external supply of **240 iron plates per minute**.
+**Explore a finished factory.** Choose **Import a design** and open `examples/studio/tungsten-works.json`. Use **Replay** to step through construction or **Simulation → Run simulation** to reproduce the tungsten chart above.
 
-1. Select **Blank factory → Nauvis → Create factory**. In **Planning**, keep the default gear target and external iron plate input.
-2. Choose **Run through**, stop after **Synthesis**, and select **Start run**. Open **Flow** to inspect the recipe and machine choice.
-3. In **Floorplan**, run **Production window**, **Extraction discovery** and **Pins and collectors** in order. The workshop imports its plates, so it needs no mines.
-4. From **Placement**, use **Run through** and stop after **Refinement**. Inspect the finished line or choose **Render** for a closer look.
-5. In **Export**, select **Export blueprint** and download **Blueprint**. Paste the text into Factorio’s **Import string**, connect power and feed the input belt.
+**Build a gear workshop from scratch.**
 
-You can run **Simulation** after Refinement. Compare **Delivered** with your target. Our workshop delivered **132 gears/min** thanks to its productivity module. For a factory that also consumes its own products, [see how production and delivery differ](examples/README.md#read-the-simulation).
+1. Choose **Blank factory → Nauvis → Create factory**. In **Planning**, keep the default of 120 gears/min supplied by an external iron plate belt.
+2. Select **Run through → Synthesis → Start run**. Click a product in **Flow** to inspect its building and modules.
+3. In **Floorplan**, run **Production window**, **Extraction discovery** and **Pins and collectors** in order.
+4. From **Placement**, use **Run through** and stop after **Refinement**. Open **Render** to inspect the line.
+5. Select **Export → Export blueprint**. Download **Blueprint**, paste the text into Factorio’s **Import string**, then connect power and supply 240 iron plates/min.
 
-## Demos
+[All demos](examples/README.md) · [Documentation](docs/README.md) · [Command line](docs/reference/cli.md) · [Benchmarks](benchmarks/README.md) · [Development](docs/reference/development.md)
 
-Choose **Import a design** in Studio and open a JSON file from `examples/studio/`. Both demos open at Refinement. The text files go directly into Factorio.
-
-| Factory | What to try | Studio design | Blueprint |
-| --- | --- | --- | --- |
-| [Gear workshop](examples/README.md#gear-workshop) | Reuse a 120 gears/min line in another factory | [JSON](examples/studio/gear-workshop.json) | [Text](examples/studio/gear-workshop.txt) |
-| [Tungsten works](examples/README.md#tungsten-works) | Deliver 60/min each of metallurgic science, tungsten plates and carbide while sharing intermediates | [JSON](examples/studio/tungsten-works.json) | [Text](examples/studio/tungsten-works.txt) |
-
-See the [demo walkthroughs and measured rates](examples/README.md) for hookup instructions and results. For scripting and development, start with the [command-line guide](docs/reference/cli.md), [benchmarks](benchmarks/README.md) or [compiler architecture](docs/reference/architecture.md).
-
-*Factorio and its game artwork belong to Wube Software. Factorio EDA is an independent project.*
+*Factorio EDA is an independent project. Factorio and its game artwork belong to Wube Software.*
