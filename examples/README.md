@@ -24,7 +24,7 @@ At the saved design rates, science uses 60 of the 120 gears each minute. The rem
 
 ## Tungsten works
 
-**Vulcanus** · [Studio design](studio/tungsten-works.json) · [Blueprint](studio/tungsten-works.txt) · [Vulcanus guide](../docs/space-age.md#vulcanus-in-studio)
+**Vulcanus** · [Studio design](studio/tungsten-works.json) · [Blueprint](studio/tungsten-works.txt) · [Vulcanus guide](../docs/space-age.md#vulcanus-in-studio) · [Foundry close-up](../docs/images/vulcanus-foundries.png)
 
 Nine foundries share a line that exports metallurgic science packs, tungsten plates and tungsten carbide. Each output has a target of **60/min**. Belts and pipes handle transport. Solar panels and accumulators supply power.
 
@@ -66,7 +66,7 @@ Each blueprint is a single line of text. Copy it into **Import string** in Facto
 
 ### Six sciences on Nauvis
 
-The [README replay](../docs/images/six-science.gif) shows the production area. The copper mines, pumpjacks and some of the iron mines are outside the frame. The full factory spans **386 × 222 tiles**, including extraction. Its production core measures **119 × 113 tiles**.
+The [seed 77 compiler replay](../docs/images/six-science.gif) shows the production area. The copper mines, pumpjacks and some of the iron mines are outside the frame. The full factory spans **386 × 222 tiles**, including extraction. Its production core measures **119 × 113 tiles**.
 
 Use the [map exchange string](blueprints/nauvis-77-map.txt) with Factorio 2.1.25 and Space Age. Seed 77 alone will give different resources. The benchmark uses peaceful mode, richer and more frequent resource patches, unlocked research and external electricity. It clears trees and rocks during construction. Align the blueprint’s offshore pump at `(54.5, -4.5)` and check the three pumpjacks against the oil field before building.
 
