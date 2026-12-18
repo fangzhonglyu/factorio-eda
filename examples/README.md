@@ -24,7 +24,7 @@ At the saved design rates, science uses 60 of the 120 gears each minute. The rem
 
 ## Tungsten works
 
-**Vulcanus** · [Studio design](studio/tungsten-works.json) · [Blueprint](studio/tungsten-works.txt) · [Vulcanus guide](../docs/space-age.md#vulcanus-in-studio) · [Foundry close-up](../docs/images/vulcanus-foundries.png)
+**Vulcanus** · [Studio design](studio/tungsten-works.json) · [Blueprint](studio/tungsten-works.txt) · [Vulcanus guide](../docs/space-age.md#vulcanus-in-studio) · [Studio screenshot](../docs/images/studio/vulcanus.png) · [Foundry close-up](../docs/images/vulcanus-foundries.png)
 
 Nine foundries share a line that exports metallurgic science packs, tungsten plates and tungsten carbide. Each output has a target of **60/min**. Belts and pipes handle transport. Solar panels and accumulators supply power.
 
@@ -50,7 +50,7 @@ Select **Produced** to see what the machines make. Switch to **Delivered** to se
 
 For plates, the plan needs 80/min for science plus 60/min to export. The test made 144/min and delivered 60/min. The extra four plates per minute accumulated inside the factory during measurement. Belts and buffers also explain why a short window can show slightly more science delivered than produced.
 
-Simulation supplies inputs and collects outputs in a temporary game. In your save, check the supply routes, available power and room for byproducts if delivery falls short.
+The [Vulcanus test](../factorio_eda/vulcanus/verify.py) checks average production and average delivery. Both must meet the export target. The test supplies inputs at the factory ports. In your own save, check the supply routes, power and stone outlet if delivery falls short.
 
 ## Blueprint gallery
 
