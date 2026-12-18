@@ -99,7 +99,6 @@ function designStudio(){
     }
     history.value=job.id||"";
     history.title="Run history";
-    if(!config.export)$("export-help").textContent="Factorio is unavailable. You can still compile and download a layout.";
     lock();
   }
   function pause(){
@@ -263,7 +262,7 @@ function designStudio(){
       problem(data.message);
       if(data.blueprint){
         const base="runs/"+job.id+"/";
-        $("downloads").innerHTML=link(base+"blueprint.txt","Blueprint",true)+link(base+"Nauvis-Science.zip","Save",true);
+        $("downloads").innerHTML=link(base+"blueprint.txt","Blueprint",true);
       }
       lock();
       if(activeTab==="compare")compareRuns();

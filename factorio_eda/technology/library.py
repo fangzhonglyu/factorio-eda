@@ -4,6 +4,7 @@ import json
 import math
 from collections import Counter
 from dataclasses import asdict, dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +32,7 @@ space-platform-hub thruster lightning-attractor fusion-generator fusion-reactor
 ENTITY_FIELDS = """
 type collision_box selection_box tile_width tile_height collision_mask
 surface_conditions flags crafting_speed crafting_categories fixed_recipe
-energy_source energy_usage heating_energy allowed_effects module_slots effect_receiver
+energy_source energy_usage active_energy_usage production heating_energy allowed_effects module_slots effect_receiver
 source_inventory_size result_inventory_size ingredient_count fluid_boxes_off_when_no_fluid_recipe
 resource_categories mining_speed resource_searching_radius resource_drain_rate_percent
 vector_to_place_result drops_full_belt_stacks pumping_speed fluid_source_offset
@@ -77,14 +78,52 @@ def entity_record(row: Record) -> Record:
     return entity
 
 
+def _endpoint(value):
+    # Lua computes some cumulative endpoints by repeated addition. Recover
+    # a simpler ratio only within the two-ulp drift seen in the stock dump.
+    exact = Fraction(str(value))
+    simple = exact.limit_denominator(1_000_000)
+    return simple if abs(value - float(simple)) <= 2 * math.ulp(value) else exact
+
+
+def product_record(row: Record) -> Record:
+    """Project the marginal yield of one product, keeping the original roll metadata."""
+    result = dict(row)
+    if "independent_probability" in row:
+        result["probability"] = row["independent_probability"]
+    elif "shared_probability" in row:
+        # Intervals share a single roll. Subtract decimal endpoints so e.g.
+        # 0.27 - 0.20 stays exactly 0.07 in the material balance.
+        interval = row["shared_probability"]
+        low, high = interval["min"], interval["max"]
+        if not 0 <= low <= high <= 1:
+            raise ValueError(f"Invalid shared probability {interval}.")
+        result["probability"] = float(_endpoint(high) - _endpoint(low))
+    # Recycling in 2.1 splits its yield into an integer and a chance for one
+    # extra item. The compiler expects the total mean quantity before rolls.
+    if row.get("extra_count_fraction") and isinstance(row.get("amount"), int):
+        result["amount"] += row["extra_count_fraction"]
+    return result
+
+
 def recipe_record(row: Record) -> Record:
     recipe = select(row, RECIPE_FIELDS)
-    recipe.setdefault("category", "crafting")
+    categories = row.get("categories", [row.get("category", "crafting")])
+    if (
+        not isinstance(categories, list)
+        or not categories
+        or not all(isinstance(c, str) and c for c in categories)
+    ):
+        raise ValueError(f"Invalid categories for {row['name']}.")
+    recipe["categories"] = categories
+    recipe["category"] = categories[0]
     recipe.setdefault("energy_required", 0.5)
     # Factorio serializes empty Lua arrays as {}. Nonempty maps are invalid here.
     for field in ("ingredients", "results"):
         if recipe.get(field) == {}:
             recipe[field] = []
+    if isinstance(recipe.get("results"), list):
+        recipe["results"] = [product_record(p) for p in recipe["results"]]
     return recipe
 
 
@@ -208,6 +247,7 @@ class Technology:
                         "level",
                         "next",
                         "next_probability",
+                        "chain_probability",
                         "hidden",
                         "mining_drill_resource_drain_multiplier",
                     ],
@@ -263,10 +303,11 @@ class Technology:
         props = self.surfaces[surface]["properties"] if surface is not None else None
         if props is not None and not matches(r.get("surface_conditions", []), props):
             return []
+        categories = set(r.get("categories", [r["category"]]))
         return sorted(
             name
             for name, e in self.entities.items()
-            if r["category"] in e.get("crafting_categories", ())
+            if not categories.isdisjoint(e.get("crafting_categories", ()))
             and e.get("fixed_recipe", recipe) == recipe
             and (props is None or matches(e.get("surface_conditions", []), props))
         )

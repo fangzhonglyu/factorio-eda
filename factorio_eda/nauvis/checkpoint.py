@@ -13,13 +13,17 @@ from .plan import Factory
 # indices and the observer are reconstructed when a candidate becomes active.
 _FIELDS = (
     "policy",
+    "loadouts",
     "inputs",
     "external",
     "inlets",
     "links",
     "macros",
+    "macro_outputs",
+    "macro_shortfalls",
     "receivers",
     "cleanup",
+    "refinement",
     "group",
     "sinks",
     "outlets",
@@ -46,6 +50,7 @@ _FIELDS = (
     "metrics",
     "settings",
     "placement",
+    "row_lock",
 )
 
 
@@ -64,6 +69,7 @@ def dump(f):
         targets=f.targets,
         cycles=_fractions(f.cycles),
         raw=_fractions(f.raw),
+        fluid_outputs=_fractions(f.fluid_outputs),
         count=dict(f.count),
         types=f.types,
         banks=[
@@ -90,6 +96,8 @@ def restore(record, tech, terrain):
     """Decode only the known schema, with no class names or module paths in the input."""
     solution = (_rates(record["cycles"]), _rates(record["raw"]), record["count"], record["types"])
     f = Factory(tech, terrain, 60, targets=record["targets"], solution=solution)
+    if "fluid_outputs" in record:
+        f.fluid_outputs = _rates(record["fluid_outputs"])
     for key in _FIELDS:
         if key in record:
             setattr(f, key, record[key])
@@ -118,7 +126,10 @@ def restore(record, tech, terrain):
         from .interfaces import reserve_macros
 
         reserve_macros(f)
-    if any(e.get("inlet") for e in f.entities):
+    extraction = getattr(f, "extraction", {})
+    if any(e.get("inlet") for e in f.entities) or (
+        extraction.get("directInputs") and not extraction.get("provisional")
+    ):
         f.blocked.update((x - 1, y) for x, y in f.inlets.values())
     if hasattr(f, "mine_pins"):
         f.mine_pins = {k: [tuple(p) for p in pins] for k, pins in f.mine_pins.items()}
@@ -127,6 +138,7 @@ def restore(record, tech, terrain):
         x, y = int(e["x"] - w / 2), int(e["y"] - h / 2)
         if not f.free(x, y, w, h):
             raise ValueError(f"Overlapping checkpoint entity at {(x, y)}")
+        f.check_extraction(e["name"], e["x"], e["y"])
         f.occupied.update((x + i, y + j) for i in range(w) for j in range(h))
     if "nets" in record:
         f.nets = []

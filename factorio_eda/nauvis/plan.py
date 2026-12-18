@@ -4,6 +4,7 @@ from dataclasses import InitVar, dataclass, replace
 from fractions import Fraction
 from math import ceil
 
+from ..coverage import Coverage, drill_tiles, existing_claims
 from ..database import Material, production_ports
 from ..database.flows import Operation
 from ..optimization import footprint
@@ -202,6 +203,7 @@ class Factory:
         if self.tuning:
             self.tuning.size(self)
         self.policy = None
+        self.loadouts = {}
         self.inputs = {}
         self.inlets = {}
         self.external = {}
@@ -209,30 +211,67 @@ class Factory:
         self.macros = []
         self.receivers = {}
         self.entities = []
+        self.coverage = Coverage(self.terrain)
         self.blocked = terrain_keepouts(self.terrain)
         self.occupied = set()
-        self.resources = {
-            k: {(x, y): q for x, y, q in rows} for k, rows in self.terrain["resources"].items()
+        self.claims = existing_claims(self.tech, self.terrain)
+        self.claimed_ore = {
+            p
+            for key, cells in self.claims.items()
+            if self.tech.resources.get(key, {}).get("category") != "basic-fluid"
+            for p in cells
         }
+        self.resources = {}
+        for k, rows in self.terrain["resources"].items():
+            taken = self.claims.get(k, ())
+            self.resources[k] = {(x, y): q for x, y, q in rows if (x, y) not in taken}
         self.group = "site"
         self.wires = []
         self.sinks = []
 
     def free(self, x, y, w=1, h=1):
+        if self.coverage and not self.coverage.contains(x, y, w, h):
+            return False
         return all(
             p not in self.blocked and p not in self.occupied for p in tiles(Rect(x, y, w, h))
         )
 
+    def check_extraction(self, name, x, y):
+        """Keep cached or manually placed drills off existing miners' deposits."""
+        if not self.claims:
+            return
+        proto = self.tech.entities[name]
+        if proto.get("type") == "mining-drill":
+            for key, claimed in self.claims.items():
+                category = self.tech.resources.get(key, {}).get("category")
+                if category in proto["resource_categories"] and not claimed.isdisjoint(
+                    drill_tiles(proto, x, y)
+                ):
+                    raise ValueError(
+                        f"{name} would tap {key} already in use. Run Floor plan again to "
+                        "find unclaimed deposits."
+                    )
+
     def place(self, name, x, y, d=0, **attributes):
-        if self.policy and (attributes.get("modules") or attributes.get("productivity")):
+        recipe = attributes.get("recipe")
+        if recipe in self.loadouts:
+            from ..equipment import fixed_equipment
+
+            attributes.update(fixed_equipment(dict(loadout=self.loadouts[recipe])))
+        elif self.policy and (attributes.get("modules") or attributes.get("productivity")):
             from .policy import productivity_module, speed_module
 
             if attributes.get("modules") and not attributes.get("speeds"):
                 attributes.setdefault("module", speed_module(self))
             if attributes.get("productivity"):
                 attributes.setdefault("productivity_module", productivity_module(self))
+        if self.policy and recipe in self.policy.get("overrides", {}):
+            attributes["fixed_equipment"] = True
         w, h = footprint(self.tech, name, d * 4)
         rect = Rect(x - w // 2, y - h // 2, w, h)
+        if self.coverage:
+            self.coverage.require(name, x - w // 2, y - h // 2, w, h)
+        self.check_extraction(name, x + 0.5 * (w % 2), y + 0.5 * (h % 2))
         for pos in tiles(rect):
             if pos in self.occupied or pos in self.blocked:
                 raise ValueError(f"{name} overlaps at {pos} in {self.group}")
@@ -329,6 +368,7 @@ class Factory:
             self.group = key
             ore = self.resources[key]
             mixed = set().union(
+                self.claimed_ore,
                 *(
                     set(self.resources[k])
                     for k in (*RAW, "uranium-ore")

@@ -80,7 +80,7 @@ def test_reject_incompatible_import_and_invalid_start(tmp_path, monkeypatch, lib
         staged.upload(dict(format="unknown"), tech, products)
     with pytest.raises(ValueError, match="ID"):
         staged.create({"stage": "placement", "parent": "../bad"}, products)
-    with pytest.raises(ValueError, match="survey"):
+    with pytest.raises(ValueError, match="Factorio world"):
         staged.create(dict(stage="map", settings={"map": {"terrain": {}}}), products)
 
 
@@ -115,6 +115,9 @@ def test_pinned_module_is_a_real_bidirectional_boundary(tmp_path, monkeypatch, l
     )
     assert results["floorplan"]["center"] == [32, -18]
     assert results["refinement"]["macro"]["inputs"] == {"iron-plate": 240}
+    # The cell has one redundant belt before its output drop and one after the input pickup.
+    assert results["refinement"]["refinement"]["removed"] == 2
+    child_size = results["refinement"]["stats"]["entities"]
     imported = staged.upload(json.loads(staged.download(child, "refinement", tech)), tech, products)
     key, results = compile_order(
         dict(
@@ -128,7 +131,7 @@ def test_pinned_module_is_a_real_bidirectional_boundary(tmp_path, monkeypatch, l
     assert results["planning"]["inputs"] == {"iron-plate": 120, "copper-plate": 60}
     record = staged.read(staged.data_path(staged.directory(key), "refinement", True))[0]
     equipment = [e for e in record["entities"] if e.get("macro") == imported]
-    assert len(equipment) == 18
+    assert len(equipment) == child_size
     assert sum(e.get("recipe") == gear for e in equipment) == 1
     assert any(n["branch"][1].startswith("macro/") for n in record["nets"])
     assert any(n["branch"][0] == "input/" + gear for n in record["nets"])
@@ -145,10 +148,14 @@ def test_bundle_lookup_preserves_the_game_directory(tmp_path):
     data = app / "Contents" / "data"
     for mod in PROFILES["space-age"]:
         (data / mod).mkdir(parents=True)
-        (data / mod / "info.json").write_text('{"version":"2.0.77"}')
+        (data / mod / "info.json").write_text('{"version":"2.1.25"}')
     assert available(app)
     assert engine_paths(exe) == engine_paths(app) == (exe, data)
     with isolated(app, "space-age") as game:
-        assert game.command[0] == exe and game.version == "2.0.77"
+        assert game.command[0] == exe and game.version == "2.1.25"
         assert not game.path.is_relative_to(app)
         assert f"read-data={data}" in (game.path / "config.ini").read_text()
+    for profile in ("base", "space-age"):
+        with isolated(app, profile) as game:
+            flags = json.loads((game.path / "mods/mod-list.json").read_text())["mods"]
+            assert {m["name"]: m["enabled"] for m in flags}["recycler"] == (profile == "space-age")

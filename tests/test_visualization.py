@@ -22,12 +22,19 @@ def unpack(string):
     return json.loads(zlib.decompress(base64.b64decode(string[1:], validate=True)))["blueprint"]
 
 
+@pytest.mark.parametrize(
+    "version, expected", [("2.0.77", 0x00020000004D0000), ("2.1.25", 0x0002000100190000)]
+)
+def test_blueprint_release_versions(version, expected):
+    assert version_number(version) == expected
+
+
 def test_smelter_blueprint(libraries):
     tech = libraries["base"]
     d = smelter(tech)
     data = blueprint(d.validate(tech), tech)
     bp = unpack(encode(data))
-    assert bp["version"] == (2 << 48 | 77 << 16)
+    assert bp["version"] == version_number(tech.version)
     assert [e["entity_number"] for e in bp["entities"]] == list(range(1, 10))
     poles = {e["entity_number"] for e in bp["entities"] if e["name"] == "medium-electric-pole"}
     a, src, b, dst = bp["wires"][0]

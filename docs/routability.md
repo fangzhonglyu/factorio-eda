@@ -34,6 +34,21 @@ and a clear forecast can still hide a directional conflict. Forecasts describe
 geometric routing demand in tracks. They do not predict item delivery rates,
 power production or a connected pole network.
 
+## Repacking from the forecast
+
+Enable **Reduce routing congestion** in Placement to try up to three more
+annealing runs for each seed. The solver charges for covering the twelve most
+contested or overloaded regions with rows and terminal columns. It first tries
+the configured spacing, then tests one extra tile between shelves and finally
+one extra tile in both directions. Each trial starts at the same floorplan,
+keeps all interface pins fixed, rebinds extraction and computes a fresh forecast.
+
+The chosen trial must improve forecast pressure without increasing overloaded
+regions, contested positions, peak demand, blocked terminals or uncovered loads.
+It must also probe at least as many connections in detail. When no eligible
+improvement is found, the original placement is retained. The inspector shows
+the changes for the selected candidate.
+
 ## Bounded edits
 
 The first placement legalizer can move a dry row by up to three tiles inside

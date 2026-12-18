@@ -1462,6 +1462,12 @@ canvas.addEventListener(
   "wheel",
   (e) => {
     e.preventDefault();
+    if (e.deltaMode === 0 && !e.ctrlKey && !e.metaKey && /Mac/i.test(navigator.platform)) {
+      ox -= e.deltaX;
+      oy -= e.deltaY;
+      schedule();
+      return;
+    }
     const b = canvas.getBoundingClientRect();
     zoom(Math.exp(-Math.sign(e.deltaY) * 0.16), e.clientX - b.left, e.clientY - b.top);
   },

@@ -52,8 +52,8 @@ def _terms(rows, productivity=Fraction(), grades=(("normal", Fraction(1)),)):
             amount = Fraction(str(row["amount"]))
         else:
             amount = (Fraction(str(row["amount_min"])) + Fraction(str(row["amount_max"]))) / 2
-        # In the data-stage dump fractional recycling amounts already include the
-        # extra_count_fraction. Do not add that fraction a second time.
+        # The technology projection already folds extra_count_fraction into
+        # the expected amount. Apply the product's roll just once below.
         ignored = Fraction(str(row.get("ignored_by_productivity", 0)))
         amount += max(amount - ignored, 0) * productivity
         amount *= _probability(row.get("probability", 1))

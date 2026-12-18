@@ -84,10 +84,10 @@ def test_offline_extraction(sample, tmp_path):
 
 
 def test_pinned_profile_coverage(libraries):
-    for name, total, recipes, resources in (("base", 217, 206, 6), ("space-age", 659, 648, 12)):
+    for name, total, recipes, resources in (("base", 217, 206, 6), ("space-age", 662, 651, 12)):
         tech = libraries[name]
         coverage = tech.coverage()
-        assert tech.version == "2.0.77"
+        assert tech.version == "2.1.25"
         assert coverage["raw_recipes"] == total
         assert coverage["recipes"] == recipes
         assert coverage["resources"] == resources
@@ -121,5 +121,30 @@ def test_space_age_semantics(libraries):
     assert sa.items["bioflux"]["spoil_ticks"] > 0
     assert sa.recipes["copper-cable-recycling"]["hidden"]
     assert len(sa.recipes["scrap-recycling"]["results"]) == 12
+    assert sa.recipes["scrap-recycling"]["results"][5]["probability"] == 0.04
     assert sa.recipes["pentapod-egg"]["results"][0]["ignored_by_productivity"] == 1
     assert sa.entities["foundry"]["effect_receiver"]["base_effect"]["productivity"] == 0.5
+
+
+def test_project_21_categories_and_yields(sample):
+    row = sample["recipe"]["sheet"]
+    row["categories"] = ["not-in-mill", "crafting"]
+    row["results"] = [
+        dict(type="item", name="sheet", amount=0, extra_count_fraction=0.25),
+        dict(type="item", name="ore", amount=1, shared_probability=dict(min=0.20, max=0.27)),
+        dict(type="item", name="sheet", amount=1, independent_probability=0.3),
+    ]
+    tech = Technology.from_dump(sample, "base", "2.1.25")
+    recipe = tech.recipes["sheet"]
+    assert recipe["categories"] == row["categories"]
+    assert tech.machines_for("sheet") == ["fixed", "mill"]
+    assert recipe["results"][0]["amount"] == 0.25
+    assert recipe["results"][1]["probability"] == 0.07
+    assert recipe["results"][2]["probability"] == 0.3
+    assert row["results"][0]["amount"] == 0
+
+
+def test_invalid_shared_probability(sample):
+    sample["recipe"]["sheet"]["results"][0]["shared_probability"] = dict(min=0.3, max=0.1)
+    with pytest.raises(ValueError, match="shared probability"):
+        Technology.from_dump(sample, "base", "2.1.25")

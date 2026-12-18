@@ -7,6 +7,7 @@ from shutil import copyfile
 
 from ..technology.engine import DEFAULT_ENGINE, isolated
 from ..technology.library import Technology
+from ..verification.live import benchmark
 from .compact import pack
 from .pipes import bury_runs, plumb
 from .plan import SCIENCES, Factory
@@ -33,7 +34,17 @@ def layout(tech, data, rate=60, *, tuning=None, objective="balanced"):
     return f
 
 
-def build(folder_path, rate=60, engine=DEFAULT_ENGINE, robots=32, *, tuning=None, factory=None):
+def build(
+    folder_path,
+    rate=60,
+    engine=DEFAULT_ENGINE,
+    robots=32,
+    *,
+    tuning=None,
+    factory=None,
+    test_inputs=False,
+    live=False,
+):
     t = Technology.load(Path("build/technology/space-age/library.json"))
     data = json.loads((folder_path / "terrain.json").read_text())
     f = factory or layout(t, data, rate, tuning=tuning)
@@ -49,6 +60,9 @@ def build(folder_path, rate=60, engine=DEFAULT_ENGINE, robots=32, *, tuning=None
         belt_only=hasattr(f, "banks"),
         probes=getattr(f, "probes", []),
         seed=data["seed"],
+        imported=data.get("imported", False),
+        blank=data.get("blank", False),
+        live=live,
         radius=data["radius"],
         rate=rate,
         robots=robots,
@@ -61,6 +75,11 @@ def build(folder_path, rate=60, engine=DEFAULT_ENGINE, robots=32, *, tuning=None
         demands={k: float(v) for k, v in f.raw.items()},
         cycles={k: float(v) for k, v in f.cycles.items()},
     )
+    if test_inputs:
+        spec["test_inputs"] = [
+            dict(name=port.split("#")[0], x=x, y=y, rate=f.inputs[port])
+            for port, (x, y) in f.inlets.items()
+        ]
     if getattr(f, "targets", None) and f.targets != dict.fromkeys(SCIENCES, rate):
         spec["targets"] = f.targets
         spec["rate"] = next(iter(f.targets.values())) if len(set(f.targets.values())) == 1 else None
@@ -68,7 +87,8 @@ def build(folder_path, rate=60, engine=DEFAULT_ENGINE, robots=32, *, tuning=None
     with isolated(engine, "space-age") as game:
         folder = game.path / "scenarios" / name
         folder.mkdir(parents=True)
-        copyfile(folder_path / "terrain.zip", folder / "blueprint.zip")
+        if not spec["blank"]:
+            copyfile(folder_path / "terrain.zip", folder / "blueprint.zip")
         for script in ("control.lua", "terrain.lua"):
             copyfile(ROOT / script, folder / script)
         (folder / "plan.lua").write_text("return " + json.dumps(json.dumps(spec)))
@@ -85,17 +105,12 @@ def build(folder_path, rate=60, engine=DEFAULT_ENGINE, robots=32, *, tuning=None
     return folder_path / (name + ".zip")
 
 
-def replay(folder, ticks, engine=DEFAULT_ENGINE):
+def replay(folder, ticks, engine=DEFAULT_ENGINE, *, on_sample=None):
     archive = folder / "factory.zip"
     if not archive.exists():
         archive = folder / "Nauvis-Science.zip"
     with isolated(engine, "space-age") as game:
-        game.run(
-            "--benchmark",
-            str(archive.resolve()),
-            "--benchmark-ticks",
-            str(ticks),
-        )
+        benchmark(game, archive.resolve(), ticks, on_sample)
         p = game.path / "script-output/audit.jsonl"
         copyfile(p, folder / "audit.jsonl")
         return [json.loads(line) for line in p.read_text().splitlines()]

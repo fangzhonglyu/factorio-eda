@@ -16,13 +16,18 @@ def limit_branches(f):
         if b.key in RAW or len(b.consumers) < 2:
             continue
         q = b.consumers[dst]
+        overflow = f.links.get(src, {}).get("overflow")
+        if overflow and dst == "sink":
+            continue
         # The largest withdrawal takes the remaining supply. In particular
         # a small branch at the end of a row must not fill at half line rate.
-        if len(b.consumers) == 2 and q * 2 >= b.rate:
+        if not overflow and len(b.consumers) == 2 and q * 2 >= b.rate:
             continue
         x, y, d = net.start
         start = (x, y + (1 if d == 0 else -1))
-        locations = ([start] if pos < len(b.consumers) - 1 else []) + [
+        # An eastbound fixed splitter has its own branch on each lane. The
+        # neighboring belt may carry the sum of several downstream requests.
+        locations = ([start] if src not in f.links and pos < len(b.consumers) - 1 else []) + [
             (x, y) for x, y, _, role in path if not role
         ]
         requests.append((q / b.rate, q, locations, net))
@@ -46,5 +51,15 @@ def limit_branches(f):
         _, x, y, e = best
         for dx in range(3):
             f.place("arithmetic-combinator" if dx < 2 else "decider-combinator", x + dx, y)
-        e["quota"] = ceil(q * 1.10)
+        # Prevent an oversized internal assembler from consuming the surplus
+        # budget on a priority split.
+        if f.links.get(f.branches[net][0], {}).get("overflow"):
+            # A fractional draw, such as one gear every two minutes, must
+            # leave the rest available for export. Bound circuit constants.
+            rate = q.limit_denominator(1000)
+            e["quota"] = max(1, rate.numerator)
+            if rate.denominator > 1:
+                e["quota_scale"] = rate.denominator
+        else:
+            e["quota"] = ceil(q * 1.10)
         e["counter"] = [x, y]

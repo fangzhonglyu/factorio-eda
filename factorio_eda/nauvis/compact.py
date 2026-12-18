@@ -36,6 +36,7 @@ class Floorplan:
 def profile(f, reverse):
     """Measure the actual rows in local coordinates before binding to the map."""
     scratch = copy(f)
+    scratch.coverage = None
     scratch.occupied, scratch.blocked, scratch.entities = set(), set(), []
     columns, _ = manifold(scratch, 0, 0, tight=True, reverse=reverse)
     outline = [max(columns.values()) + 1] * (1 + max(y for _, y in scratch.occupied))
@@ -168,7 +169,7 @@ def search(f, blocks, *, south):
                         score = rank
                         break
     if best is None:
-        raise ValueError("No compact production rectangle fits the surveyed site")
+        raise ValueError("No compact production rectangle fits the loaded area")
     return best
 
 

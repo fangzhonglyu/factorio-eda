@@ -72,7 +72,7 @@ mining speed from its grade. Patch limits constrain delivered material, without
 a deposit lifetime model. Quality modules occupy slots and reduce speed. Each
 module's positive effect is scaled and truncated independently. The first
 promotion uses their combined chance, then the model follows the technology
-library's `next` and `next_probability` fields until the configured cap. The
+library's `next` and `chain_probability` fields until the configured cap. The
 legendary level of 5 affects bonuses without adding another promotion step.
 See the [Factorio quality rules](https://wiki.factorio.com/Quality).
 

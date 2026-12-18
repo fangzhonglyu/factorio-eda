@@ -20,26 +20,40 @@ from ..nauvis import policy
 from ..nauvis.stages import STAGES, plan
 from ..technology.engine import DEFAULT_ENGINE, available
 from ..technology.library import Technology
-from . import staged
+from ..vulcanus import stages as vulcanus
+from ..vulcanus.plan import catalog as vulcanus_catalog
+from ..vulcanus.plan import import_choices
+from . import cells, expansion, game_icons, installation, simulation, space_age, staged
+from . import maps as world_maps
 from .dashboard import dashboard
 from .design import JOBS, LIBRARY, ROOT, catalog, validate
-from .studio import replay_page, symbols, workspace_page
+from .studio import render_data, replay_page, research_icons, symbols, workspace_page
 
 
 class Workspace:
-    """One active subprocess. Clients may disconnect, reload, or reopen a saved run."""
+    """One active compiler and independent simulations for saved revisions."""
 
     def __init__(self, engine):
+        engine, self.save_directory = installation.configured(engine)
         self.engine = engine.resolve()
         self.tech = Technology.load(LIBRARY)
         self.items = catalog(self.tech)
+        self.game_icons = game_icons.icons(self.tech, self.engine)
         self.icons = symbols(self.tech, self.items)
+        self.icons.update({k: f"/api/game-icon/{k}.png" for k in self.game_icons})
+        self.expansion = lru_cache(maxsize=1)(
+            lambda: space_age.catalog(self.tech, LIBRARY.with_name("prototypes.json"))
+        )
+        self.sheets = {}
+        self.research_icons = research_icons(self.tech, self.engine)
+        self.templates = lru_cache(maxsize=1)(lambda: cells.templates(self.tech, self.items))
         self.estimate_lock = threading.Lock()
         self.cached_forecast = lru_cache(maxsize=12)(self._forecast)
         self.estimate = lru_cache(maxsize=32)(self._estimate)
         self.lock = threading.RLock()
         self.worker = None
         self.active = None
+        self.simulations = simulation.Jobs()
         JOBS.mkdir(parents=True, exist_ok=True)
 
     def running(self):
@@ -56,19 +70,51 @@ class Workspace:
             if p.parent.name.isdigit()
         )
         designs = list(staged.history(active))
+        versions = [d.pop("macroVersions") for d in designs]
+        products = vulcanus_catalog(self.tech)
         return dict(
             inputItems=sorted(set(self.items).difference(self.tech.fluids) | set(staged.RAW)),
             inputFluids=staged.INPUT_FLUIDS,
+            recipeInputs={
+                key: [item["name"] for item in self.tech.recipes[key]["ingredients"]]
+                for key in self.items
+                if key in self.tech.recipes
+            },
             synthesis=policy.catalog(self.tech),
-            macros=[
-                dict(d["macro"], id=d["id"], name=d["name"]) for d in designs if d.get("macro")
-            ],
+            researchIcons=sorted(self.research_icons),
+            previewSteps=staged.PREVIEW_STEPS,
+            macros=[group[0] for group in versions if group],
+            macroRevisions={m["id"]: m for group in versions for m in group[1:]},
             items=self.items,
             fluids=[k for k in self.items if k in self.tech.fluids],
             stages=STAGES,
+            vulcanus=dict(
+                version=self.tech.version,
+                products=products,
+                sources={k: import_choices(self.tech, products, [k]) for k in products},
+                fluids=sorted(self.tech.fluids.keys() & products.keys()),
+                engine=available(self.engine),
+            ),
             designs=designs,
+            blueprint=True,
+            simulation=True,
+            mapLimits=dict(
+                radius=world_maps.MAX_RADIUS,
+                chunks=world_maps.MAX_CHUNKS,
+                uploadBytes=world_maps.MAX_UPLOAD,
+            ),
+            nextName=staged.unique_name(None, (d["name"] for d in designs)),
             active=active,
-            surveys=[dict(seed=seed, radius=384) for seed in sorted(maps)],
+            surveys=[
+                dict(
+                    seed=seed,
+                    radius=384,
+                    world=f"/map-survey/{seed}/Nauvis-{seed}-unbuilt.zip"
+                    if (ROOT / f"map-survey/{seed}/Nauvis-{seed}-unbuilt.zip").is_file()
+                    else None,
+                )
+                for seed in sorted(maps)
+            ],
             export=available(self.engine),
         )
 
@@ -82,7 +128,12 @@ class Workspace:
                 sample,
                 lambda *_: None,
                 inputs=dict(inputs),
-                macros=staged.macros([dict(id=k, x=x, y=y) for k, x, y in modules]),
+                macros=staged.macros(
+                    [
+                        dict(id=k, x=x, y=y, **({"outputs": list(outputs)} if outputs else {}))
+                        for k, x, y, outputs in modules
+                    ]
+                ),
             )
         return result
 
@@ -104,6 +155,8 @@ class Workspace:
         from ..nauvis.belts.congestion import measured
 
         data = staged.status(key, self.running())
+        if data.get("surface") == "vulcanus":
+            return data
         for stage in ("placement", "routing", "refinement"):
             result = data["results"].get(stage)
             if not result or result["estimate"].get("model") == "directed-v1":
@@ -123,7 +176,7 @@ class Workspace:
             if self.running():
                 raise ValueError("A run is already active. Wait for it or cancel it first.")
             if stages:
-                key = staged.create(order, self.items)
+                key = staged.create(order, self.items, tech=self.tech)
                 folder = staged.directory(key)
                 module = "staged"
             else:
@@ -232,7 +285,8 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
     def end_headers(self):
-        self.send_header("Cache-Control", "no-store")
+        art = self.path.startswith(("/api/game-icon/", "/api/research-icon/"))
+        self.send_header("Cache-Control", "private, max-age=3600" if art else "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 
@@ -242,7 +296,11 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(status)
         if attachment:
             self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
-        if len(data) > 32768 and "gzip" in self.headers.get("Accept-Encoding", ""):
+        if (
+            len(data) > 32768
+            and mime != "image/png"
+            and "gzip" in self.headers.get("Accept-Encoding", "")
+        ):
             data = gzip.compress(data, compresslevel=1)
             self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", mime)
@@ -264,28 +322,88 @@ class Handler(SimpleHTTPRequestHandler):
         app = self.server.workspace
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            limit = {"/api/import": 128 * 1024 * 1024, "/api/designs": 16 * 1024 * 1024}.get(
-                path, 4096
-            )
+            if path == "/api/worlds":
+                if not available(app.engine):
+                    raise ValueError(
+                        "Importing worlds requires a local Factorio installation with Space Age"
+                    )
+                try:
+                    key = world_maps.receive(self.rfile, length)
+                except OSError as exc:
+                    raise ValueError(
+                        "Unable to store this world. Check the available disk space."
+                    ) from exc
+                return self.reply({"id": key}, 201)
+            limit = {
+                "/api/import": 128 * 1024 * 1024,
+                "/api/designs": 16 * 1024 * 1024,
+                "/api/space-age/plan": 256 * 1024,
+            }.get(path, 4096)
             if not 0 <= length <= limit:
                 raise ValueError("Request is too large")
             body = json.loads(self.rfile.read(length) or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("Expected a JSON object")
-            if path in ("/api/runs", "/api/designs"):
-                return self.reply({"id": app.start(body, stages=path == "/api/designs")}, 202)
+            if match := re.fullmatch(r"/api/designs/([0-9a-f]{32})/simulation(/cancel)?", path):
+                if match[2]:
+                    return self.reply(app.simulations.cancel(match[1]))
+                return self.reply(app.simulations.start(match[1], body, app.engine), 202)
+            if path == "/api/installation":
+                with app.lock:
+                    if body.get("configure") is True:
+                        if app.running():
+                            raise ValueError(
+                                "Wait for the current job before changing Factorio installations."
+                            )
+                        app.engine, app.save_directory = installation.choose(body, app.tech.version)
+                        app.game_icons = game_icons.icons(app.tech, app.engine)
+                        app.icons = symbols(app.tech, app.items)
+                        app.icons.update({k: f"/api/game-icon/{k}.png" for k in app.game_icons})
+                        app.research_icons = research_icons(app.tech, app.engine)
+                        app.sheets.clear()
+                    details = installation.describe(app.engine, app.save_directory)
+                    if body.get("configure") is True:
+                        details["gameIcons"] = sorted(app.game_icons)
+                    return self.reply(details)
+            if path == "/api/worlds/local":
+                return self.reply(
+                    installation.copy_save(app.engine, app.save_directory, body.get("id")), 201
+                )
+            if path == "/api/space-age/rates":
+                return self.reply(expansion.calculate(app.tech, body))
+            if path == "/api/space-age/plan":
+                return self.reply(space_age.plan(app.tech, body.get("steps")))
+            if path == "/api/runs":
+                return self.reply({"id": app.start(body)}, 202)
+            if path == "/api/designs":
+                key = app.start(body, stages=True)
+                m = staged.read(staged.directory(key) / "meta.json")
+                return self.reply({"id": key, "name": m["name"]}, 202)
             if path == "/api/estimate":
-                items = staged.targets(body.get("targets"), app.items)
+                if body.get("surface") == "vulcanus":
+                    return self.reply(vulcanus.planning(app.tech, body)[0])
                 inputs, modules = staged.boundary(body, app.items, 1024)
+                items = staged.targets(body.get("targets"), app.items, allow_empty=bool(modules))
                 return self.reply(
                     app.estimate(
                         tuple(items.items()),
                         tuple(inputs.items()),
-                        tuple((m["id"], m["x"], m["y"]) for m in modules),
+                        tuple(
+                            (m["id"], m["x"], m["y"], tuple(m.get("outputs", ()))) for m in modules
+                        ),
                     )
                 )
             if path == "/api/import":
-                return self.reply({"id": staged.upload(body, app.tech, app.items)}, 201)
+                with app.lock:
+                    key = staged.upload(body, app.tech, app.items)
+                return self.reply({"id": key}, 201)
+            if match := re.fullmatch(r"/api/designs/([0-9a-f]{32})/(rename|save-as)", path):
+                with app.lock:
+                    action = staged.rename if match[2] == "rename" else staged.save_as
+                    result = action(match[1], body.get("name"), app.running())
+                if match[2] == "rename":
+                    return self.reply({"name": result})
+                return self.reply({"id": result}, 201)
             if match := re.fullmatch(r"/api/designs/([0-9a-f]{32})/(pause|cancel)", path):
                 if match[2] == "pause":
                     app.pause(match[1])
@@ -367,8 +485,31 @@ class Handler(SimpleHTTPRequestHandler):
                     replay_page(key, app.icons, q.get("stage", [None])[0]),
                     mime="text/html; charset=utf-8",
                 )
+            if path == "/api/space-age":
+                return self.reply(app.expansion())
+            if match := re.fullmatch(r"/api/game-icon/((?:recipe/)?[a-zA-Z0-9_-]+)\.png", path):
+                if file := app.game_icons.get(match[1]):
+                    return self.reply(file.read_bytes(), mime="image/png")
+                return self.reply({"message": "No matching local icon"}, 404)
             if path == "/api/config":
                 return self.reply(app.config())
+            if match := re.fullmatch(r"/api/designs/([0-9a-f]{32})/simulation", path):
+                return self.reply(app.simulations.status(match[1]))
+            if match := re.fullmatch(r"/api/designs/([0-9a-f]{32})/render", path):
+                return self.reply(render_data(match[1], app.tech, app.engine, app.sheets))
+            if match := re.fullmatch(r"/api/sprites/([0-9a-f]{64})\.png", path):
+                if file := app.sheets.get(match[1]):
+                    return self.reply(file.read_bytes(), mime="image/png")
+                return self.reply({"message": "No matching local artwork"}, 404)
+            if path == "/api/cells":
+                with app.estimate_lock:
+                    templates = app.templates()
+                return self.reply([*cells.discovered(ROOT), templates])
+            if match := re.fullmatch(r"/api/research-icon/([a-z0-9-]+)\.png", path):
+                file = app.research_icons.get(match[1])
+                if file:
+                    return self.reply(file.read_bytes(), mime="image/png")
+                return self.reply({"message": "Technology artwork unavailable"}, 404)
             if match := re.fullmatch(
                 r"/api/designs/([0-9a-f]{32})(?:/(events|checkpoint/([a-z]+)))?", path
             ):
@@ -386,7 +527,7 @@ class Handler(SimpleHTTPRequestHandler):
                     items=app.items,
                     runs=list(app.history()),
                     active=app.running(),
-                    export=available(app.engine),
+                    export=True,
                 )
             )
         if match := re.fullmatch(r"/api/runs/([0-9a-f]{32})/events", path):
@@ -416,6 +557,8 @@ def main():
         except KeyboardInterrupt:
             if key := app.running():
                 app.cancel(key)
+        finally:
+            app.simulations.close()
 
 
 if __name__ == "__main__":

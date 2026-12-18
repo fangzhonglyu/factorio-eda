@@ -5,53 +5,66 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Factorio EDA · Workspace</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%23ffad52' d='M18 1 33 9 18 17 3 9ZM3 13 16 20V34L3 27ZM20 20 33 13V18L25 22V25L33 21V27L20 34Z'/%3E%3C/svg%3E">
-<style>/*studio.css*/</style>
+<style>/*studio.css*/
+/*space_age.css*/
+/*synthesis.css*/
+/*workspace.css*/</style>
 </head>
 <body>
 <header>
   <button class="brand" id="home" title="Open the workspace"><svg viewBox="0 0 36 36" fill="currentColor"><path d="m18 1 15 8-15 8L3 9zM3 13l13 7v14L3 27zm17 7 13-7v5l-8 4v3l8-4v6l-13 7z"/></svg>Factorio <b>EDA</b></button>
-  <div id="designTitle" hidden><i data-i="chev"></i><button id="rename" title="Rename for the next run"></button></div>
+  <div id="designTitle" hidden><i data-i="chev"></i><span id="designPlanet"></span><button id="rename" title="Rename design"></button><div id="designOutputs" class="output-list" aria-label="Requested outputs per minute"></div></div>
   <div class="spacer"></div>
   <div id="fileActions" hidden>
-    <button id="library" title="Browse cells for this design" hidden><i data-i="library"></i>Cell library</button>
-    <button id="parent-version" title="Open the parent revision" hidden><i data-i="reset"></i>Parent</button>
-    <button id="open"><i data-i="folder"></i>Open</button>
+    <button id="library" title="Browse all available cell libraries"><i data-i="library"></i>Cell library</button>
+    <button id="parent-version" title="Open revision history" hidden><i data-i="reset"></i>History</button>
+    <button id="open" title="Open a design"><i data-i="folder"></i>Open</button>
+    <button id="save-as" title="Save as a separate design" hidden><i data-i="plus"></i>Save as</button>
+    <button id="extend" data-action="extend" title="Extend this factory in a new design" hidden><i data-i="layers"></i>Extend factory</button>
     <a id="save" download><i data-i="download"></i>Checkpoint</a>
-    <a id="playback" target="_blank" rel="noopener"><i data-i="replay"></i>Replay</a>
   </div>
+  <button data-planner id="space-link" title="Space Age recipes and quality"><i data-i="layers"></i>Space Age</button>
   <a href="/archive/" id="archive"><i data-i="library"></i><span>Archive</span></a>
 </header>
 <main id="welcome">
  <div class="launch">
    <div class="sectiontitle"><span class="eyebrow"><i data-i="layers"></i> Design workspace</span><span id="connection">Connecting to compiler…</span></div>
-   <h1>Start a factory</h1>
-   <p>Begin with a Nauvis survey or pick up from a saved stage.</p>
+   <div class="between launch-title"><h1>Start a factory</h1><button class="secondary" id="installation"><i data-i="folder"></i>Factorio installation</button></div>
+   <p>Generate a map, drop a Factorio save here or reopen a factory.</p>
    <div class="entry">
      <button class="tile new" data-action="new">
        <strong><i data-i="plus"></i></strong><b>Generate a map</b>
-       <span>Choose a seed for a new peaceful world.</span><i class="arrow" data-i="right"></i>
+       <span>Choose a planet and a seed to generate a new map.</span><i class="arrow" data-i="right"></i>
      </button>
-     <button class="tile" data-action="terrain">
-       <strong><i data-i="map"></i></strong><b>Load a survey</b>
-       <span>Start with a terrain JSON file from Factorio.</span><i class="arrow" data-i="right"></i>
+     <button class="tile" data-action="blank">
+       <strong><i data-i="library"></i></strong><b>Blank factory</b>
+       <span>Plan on empty land with external inputs.</span><i class="arrow" data-i="right"></i>
+     </button>
+     <button class="tile" data-action="world">
+       <strong><i data-i="map"></i></strong><b>Import a world</b>
+       <span>Open a local Factorio save or drop a .zip here.</span><i class="arrow" data-i="right"></i>
      </button>
      <button class="tile" data-action="import">
        <strong><i data-i="upload"></i></strong><b>Import a design</b>
        <span>Restore settings and results from a checkpoint.</span><i class="arrow" data-i="right"></i>
      </button>
    </div>
+   <button class="space-entry" data-planner><i data-i="layers"></i><b>Space Age planner</b><span>Explore recipes, quality and production rates across all planets and space platforms.</span><i data-i="right"></i></button>
    <div class="sectiontitle recent-title"><h2>Recent designs</h2><label class="search"><i data-i="search"></i><input type="search" id="recentSearch" placeholder="Find a design" aria-label="Find a design"></label></div>
    <div id="recent"></div>
  </div>
 </main>
 <main id="workspace" hidden>
-  <div class="stagebar">
+  <div class="workflow">
+   <div class="stagebar">
     <nav id="stages" aria-label="Compiler stages"></nav>
     <div id="runControls">
-      <button id="runAll" title="Run this stage and continue to the last available stage"><i data-i="fast"></i>Run through</button>
+      <button id="runAll" title="Run up to the next interactive stage"><i data-i="fast"></i>Run through</button>
       <button id="pause" hidden><i data-i="pause"></i>Pause after stage</button>
       <button id="cancel" hidden title="Stop now and keep completed stages" aria-label="Cancel run"><i data-i="stop"></i></button>
     </div>
+   </div>
+   <ol id="substages" aria-label="Stage progress" hidden></ol>
   </div>
   <div class="desktop">
     <form id="settings" class="panel">
@@ -67,7 +80,7 @@
     <article class="panel visual">
       <div class="viewbar">
         <div class="segment" id="layers"></div>
-        <button type="button" id="site-center" hidden><i data-i="pin"></i><span>Set center</span></button>
+        <span id="explore" hidden>Click a chunk to add land · Shift-drag to select</span>
         <div class="spacer"></div>
         <div id="zoomControls">
           <button class="square" title="Zoom out" aria-label="Zoom out" id="zoomOut"><i data-i="minus"></i></button>
@@ -79,23 +92,50 @@
         <button class="square" title="Expand drawing (Esc to restore)" aria-label="Expand drawing" id="expand"><i data-i="expand"></i></button>
       </div>
       <div id="cell-title" hidden></div>
+      <div id="cell-catalogs" aria-label="Available cell libraries" hidden></div>
       <div id="heat-tools" class="segment" aria-label="Congestion comparison" hidden></div>
       <div id="viewport">
+        <section id="simulation-chart" hidden aria-label="Simulation production rates"></section>
         <canvas id="view" aria-label="Interactive factory drawing"></canvas>
+        <section id="flow-macros" aria-label="Matching macros" aria-live="polite" hidden></section>
         <div id="tip" hidden></div>
         <div id="empty" hidden></div>
         <div id="mapGuide" hidden></div>
         <div id="legend"></div>
+        <div id="explore-tools" hidden>
+          <span id="chunk-count" role="status"></span>
+          <button type="button" id="clear-chunks">Clear</button>
+          <button type="button" class="primary" id="load-chunks">Load selected</button>
+        </div>
       </div>
-      <section id="cell-browser" hidden aria-label="Cell library">
+      <section id="cell-browser" hidden aria-label="Cell browser">
         <div class="between">
-          <h3>Placement rows <span id="cell-count" class="pill"></span></h3>
+          <h3><span id="cell-heading">Mapped rows</span> <span id="cell-count" class="pill"></span></h3>
           <label class="search"><i data-i="search"></i><input type="search" id="cell-search" placeholder="Recipe or machine" aria-label="Find a cell"></label>
         </div>
         <div id="cell-rows"></div>
       </section>
+      <section id="replay-tools" aria-label="Design replay" hidden>
+        <div class="between">
+          <select id="chapter" aria-label="Jump to a replay phase"></select>
+          <span id="step-label"></span><output id="step-count"></output>
+        </div>
+        <div class="between">
+          <button class="square" id="step-back" aria-label="Previous step" title="Previous step (←)">‹</button>
+          <button class="square" id="play" aria-label="Play" title="Play or pause (Space)"><i data-i="play"></i></button>
+          <button class="square" id="step-forward" aria-label="Next step" title="Next step (→)">›</button>
+          <input id="timeline" type="range" min="1" step="1" aria-label="Replay step">
+          <select id="speed" aria-label="Replay speed">
+            <option value="1">1×</option><option value="5" selected>5×</option><option value="20">20×</option>
+          </select>
+        </div>
+      </section>
+      <div id="render-tools" hidden>
+        <span id="art-status" role="status"></span>
+        <button id="png" class="secondary" title="Download the current view as a PNG"><i data-i="download"></i>Save PNG</button>
+      </div>
       <div id="footer">
-        <span id="state"></span><span id="activity"></span><span class="spacer"></span><output id="coords"></output>
+        <span id="state"></span><span id="activity" role="status"></span><span id="elapsed"></span><output id="coords"></output>
       </div>
     </article>
     <aside class="panel details">
@@ -109,9 +149,35 @@
   </div>
 </main>
 <dialog id="popup"><div id="modalBody"></div></dialog>
+<dialog id="space-age" aria-label="Space Age planner">
+  <div class="sa-top between">
+    <h2>Space Age planner <small id="sa-version"></small></h2>
+    <div class="between"><a href="/api/space-age" download="space-age-recipes.json" class="secondary"><i data-i="download"></i>Recipe data</a>
+    <button class="square" id="sa-close" aria-label="Close Space Age planner"><i data-i="close"></i></button></div>
+  </div>
+  <div id="sa-surfaces"></div>
+  <div class="sa-grid">
+    <section class="sa-catalog">
+      <label class="search"><i data-i="search"></i><input type="search" id="sa-query" placeholder="Recipe, ingredient or product" aria-label="Find a recipe"></label>
+      <select id="sa-filter" aria-label="Filter recipes by category"></select>
+      <label class="switch"><input type="checkbox" id="sa-local">Craftable here</label>
+      <div id="sa-count" class="between"></div>
+      <div id="sa-list"></div>
+    </section>
+    <section id="sa-detail"><div id="sa-controls"></div><div id="sa-output" aria-live="polite"></div></section>
+    <section id="sa-plan"></section>
+  </div>
+</dialog>
+<div id="drop-world" hidden><div><i data-i="upload"></i><strong>Drop a Factorio save here</strong><span>Choose a .zip file from your saves folder.</span></div></div>
 <div id="toast" role="status" hidden></div>
 <input type="file" id="pickFile" accept=".json,application/json" hidden>
 <script type="application/json" id="icons">/*ICONS*/</script>
+<script>/*gestures.js*/</script>
+<script>/*raster.js*/</script>
+<script>/*synthesis.js*/</script>
+<script>/*installation.js*/</script>
+<script>/*simulation.js*/</script>
 <script>/*studio.js*/</script>
+<script>/*space_age.js*/</script>
 </body>
 </html>

@@ -69,23 +69,16 @@ def belt_manifest(entities, *, underground=None):
     return result
 
 
-def scene(folder, assets):
-    def read(name):
-        return json.loads((folder / name).read_text())
-
-    raw = json.loads((DATA / "prototypes.json").read_text())
-    plan = read("plan.json")
-    boxes = regions(Technology.load(DATA / "library.json"), plan["entities"])
-    entities = plan["entities"]
-    names = {e["name"] for e in entities}
+def artwork(raw, names, *, belt_only, space_age=False):
+    """Select only the sprite layers needed for this layout."""
     art = {}
     if "pump" in names:
         art["pump"] = {"animation": raw["pump"]["pump"]["animations"]}
     # The free demo omits Space Age turbo art. Use the base express
     # atlas for geometry, with the actual tier identified in the viewer.
-    if plan.get("belt_only"):
+    if belt_only:
         for kind in ("transport-belt", "underground-belt", "splitter"):
-            proto = raw[kind]["express-" + kind]
+            proto = raw[kind][("turbo-" if space_age else "express-") + kind]
             tile = {"belt": proto["belt_animation_set"]["animation_set"]}
             if "structure" in proto:
                 tile["structure"] = proto["structure"]
@@ -96,6 +89,8 @@ def scene(folder, assets):
             art[kind] = {"pictures": raw[kind][kind]["sprites"]}
 
     for kind in (
+        "solar-panel",
+        "accumulator",
         "assembling-machine",
         "beacon",
         "electric-pole",
@@ -116,6 +111,7 @@ def scene(folder, assets):
             art[name] = {
                 k: p[k]
                 for k in (
+                    "picture",
                     "animation",
                     "base",
                     "base_picture",
@@ -130,6 +126,8 @@ def scene(folder, assets):
                 )
                 if k in p
             }
+            if name == "accumulator":
+                art[name]["picture"] = p["chargable_graphics"]["picture"]
             if "graphics_set" in p:
                 gfx = p["graphics_set"]
                 if name == "beacon":
@@ -141,7 +139,7 @@ def scene(folder, assets):
                     art[name]["slots"] = [
                         item[0]["pictures"] for item in gfx["module_visualisations"][0]["slots"]
                     ]
-                elif name != "big-mining-drill":
+                elif space_age or name != "big-mining-drill":
                     art[name]["animation"] = gfx["animation"]
                     if name == "electric-furnace":
                         art[name]["working"] = [
@@ -152,6 +150,32 @@ def scene(folder, assets):
                         art[name]["glass"] = gfx["glass_pictures"]
             if name == "transport-belt":
                 art[name]["belt"] = p["belt_animation_set"]["animation_set"]
+    return {key: value for key, value in art.items() if key in names}
+
+
+def sheet_names(obj):
+    """Walk graphics specifications from the installed prototype dump."""
+    if isinstance(obj, list):
+        for child in obj:
+            yield from sheet_names(child)
+    elif isinstance(obj, dict):
+        for key, value in obj.items():
+            if key in ("filename", "picture") and isinstance(value, str):
+                yield value
+            else:
+                yield from sheet_names(value)
+
+
+def scene(folder, assets):
+    def read(name):
+        return json.loads((folder / name).read_text())
+
+    raw = json.loads((DATA / "prototypes.json").read_text())
+    plan = read("plan.json")
+    boxes = regions(Technology.load(DATA / "library.json"), plan["entities"])
+    entities = plan["entities"]
+    names = {e["name"] for e in entities}
+    art = artwork(raw, names, belt_only=plan.get("belt_only"))
     ground = read("ground.json")
     north = 174 - 2 * len(ground)
     tile = {
@@ -166,25 +190,12 @@ def scene(folder, assets):
     sheets = {name: raw["resource"][name]["stages"]["sheet"] for name in ore}
     files = {}
 
-    def load_sheets(obj):
-        if isinstance(obj, list):
-            for child in obj:
-                load_sheets(child)
-        elif isinstance(obj, dict):
-            for k, v in obj.items():
-                if (
-                    k in ("filename", "picture")
-                    and isinstance(v, str)
-                    and v.startswith("__base__/")
-                ):
-                    path = assets / v.removeprefix("__base__/graphics/")
-                    if not path.is_file():
-                        raise FileNotFoundError(path)
-                    files[v] = path.resolve().as_uri()
-                else:
-                    load_sheets(v)
-
-    load_sheets([art, tile, sheets])
+    for name in set(sheet_names([art, tile, sheets])):
+        if name.startswith("__base__/graphics/"):
+            path = assets / name.removeprefix("__base__/graphics/")
+            if not path.is_file():
+                raise FileNotFoundError(path)
+            files[name] = path.resolve().as_uri()
     drill = Path(".tools/nauvis-art/Big_mining_drill.gif")
     if not drill.is_file():
         raise FileNotFoundError(drill)
@@ -208,6 +219,7 @@ def render(data, path, rect, scale):
     x, y, w, h = rect
     template = Path(__file__).with_name("raster.html").read_text()
     payload = dict(data, rect=[x, y, w, h], scale=scale)
+    template = template.replace("/*raster.js*/", Path(__file__).with_name("raster.js").read_text())
     page = template.replace(
         "/*SCENE*/", json.dumps(payload, separators=(",", ":")).replace("<", "\\u003c")
     )

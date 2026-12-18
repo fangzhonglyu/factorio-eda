@@ -15,7 +15,7 @@ from .rows import rows
 
 def layout(tech, data, rate=60, *, router=greedy, seeds=SEEDS):
     if data.get("seed") != 77 or not data.get("peaceful"):
-        raise ValueError("The belt benchmark uses the peaceful seed-77 survey")
+        raise ValueError("The belt benchmark uses the peaceful seed-77 map")
     f = Factory(tech, data, rate)
     bs = mapping(f)
     mines(f, bs)

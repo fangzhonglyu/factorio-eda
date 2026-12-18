@@ -150,7 +150,9 @@ def activities(tech: Technology, problem: Problem, opts: Options) -> list[Activi
     for name, recipe in sorted(tech.recipes.items()):
         if opts.recipes and name not in opts.recipes:
             continue
-        if recipe.get("hidden") and recipe["category"] != "recycling":
+        if recipe.get("hidden") and "recycling" not in recipe.get(
+            "categories", [recipe["category"]]
+        ):
             continue
         if not recipe["ingredients"]:
             continue  # No free sources for triggered or externally fueled recipes.

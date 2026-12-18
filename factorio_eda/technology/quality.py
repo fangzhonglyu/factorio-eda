@@ -42,9 +42,11 @@ def effects(tech: Technology, chain: tuple[str, ...], modules: QualityModules | 
     if modules.quality not in chain or modules.count <= 0:
         raise ValueError("Invalid quality module grade or count.")
     effect = item["effect"]
-    # The prototype bonus is in tenths. The game truncates each module to 0.1 percentage point.
-    per_slot = int(Fraction(str(effect["quality"])) * quality_factor(tech, modules.quality) * 100)
-    chance = min(Fraction(per_slot * modules.count, 1000), Fraction(1))
+    # Factorio 2.1 stores module effects directly, at 0.01 percentage point resolution.
+    per_slot = int(
+        Fraction(str(effect["quality"])) * quality_factor(tech, modules.quality) * 10_000
+    )
+    chance = min(Fraction(per_slot * modules.count, 10_000), Fraction(1))
     speed = 1 + Fraction(str(effect.get("speed", 0))) * modules.count
     return chance, max(speed, Fraction(1, 5))
 
@@ -53,13 +55,19 @@ def distribution(tech: Technology, chain: tuple[str, ...], start: str, chance: F
     """The first roll uses the modules. Further promotions follow the prototype chain."""
     rest = Fraction(1)
     for grade in chain[chain.index(start) :]:
-        promoted = rest * chance if grade != chain[-1] else Fraction(0)
+        proto = tech.qualities[grade]
+        first = Fraction(str(proto.get("next_probability", 0)))
+        roll = (
+            chance * first
+            if grade == start
+            else Fraction(str(proto.get("chain_probability", first / 10)))
+        )
+        promoted = rest * min(roll, 1) if grade != chain[-1] else Fraction(0)
         if rest > promoted:
             yield grade, rest - promoted
         if not promoted:
             return
         rest = promoted
-        chance = Fraction(str(tech.qualities[grade].get("next_probability", 0)))
 
 
 def fits(proto: dict, modules: QualityModules | None) -> bool:

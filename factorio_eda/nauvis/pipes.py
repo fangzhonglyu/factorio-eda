@@ -11,15 +11,35 @@ def bury_runs(f, minimum):
         (floor(e["x"]), floor(e["y"])): i
         for i, e in enumerate(f.entities, 1)
         if e["name"] == "pipe"
+        and not any(e.get(k) for k in ("macro", "inlet", "terminal", "control_behavior"))
     }
     gone = set()
     length = f.tech.entities["pipe-to-ground"]["fluid_box"]["pipe_connections"][1][
         "max_underground_distance"
     ]
+    # Preserve underground crossings along the same axis. A new pair
+    # placed inside a longer span would steal that span's connection.
+    buried = set()
+    mouths = {
+        (floor(e["x"]), floor(e["y"])): e["direction"] // 4
+        for e in f.entities
+        if e["name"] == "pipe-to-ground"
+    }
+    for (x, y), d in mouths.items():
+        if d not in (0, 3):
+            continue
+        dx, dy = (1, 0) if d == 3 else (0, 1)
+        for i in range(1, length + 1):
+            p = (x + i * dx, y + i * dy)
+            if mouths.get(p) == (d + 2) % 4:
+                break
+            buried.add((*p, dy))
     # A gap of length-1 leaves the next open connection above ground.
     for axis in (0, 1):
         runs = defaultdict(list)
         for p, i in pipes.items():
+            if (*p, axis) in buried:
+                continue
             along, cross = p[axis], p[1 - axis]
 
             def at(a, b, axis=axis):

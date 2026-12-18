@@ -58,8 +58,8 @@
           <label><span class="caption">Candidates</span><select id="trials"><option>1</option><option>2</option><option>3</option><option selected>4</option></select></label>
           <label><span class="caption">Width in tiles</span><input id="width" type="number" placeholder="Auto" min="80" max="300"></label>
         </div>
-        <label class="check"><input type="checkbox" id="export" checked>Export blueprint and save</label>
-        <p class="detail" id="export-help">Use headless Factorio for export. Production rates are design targets.</p>
+        <label class="check"><input type="checkbox" id="export" checked>Export blueprint</label>
+        <p class="detail" id="export-help">Download a Factorio blueprint. Production rates are design targets.</p>
         <details id="inputs" hidden><summary>Required inputs per minute</summary><div id="demand"></div></details>
       </div>
       <div class="submit">
@@ -130,6 +130,7 @@
 <script type="application/json" id="data">/*DATA*/</script>
 <script>const service=/*SERVICE*/false;</script>
 <script>/*design.js*/</script>
+<script>/*gestures.js*/</script>
 <script>/*dashboard.js*/</script>
 </body>
 </html>

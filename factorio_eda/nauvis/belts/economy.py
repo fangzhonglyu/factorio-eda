@@ -5,9 +5,9 @@ from functools import cache
 from itertools import product
 from math import floor
 
-from ...optimization import footprint
+from ...optimization import footprint, module_bill
 from ..plan import SCIENCES
-from ..policy import SPEED, beacon_mode, speed_options
+from ..policy import ASSEMBLERS, SPEED, available, beacon_mode, speed_options
 from .raw import raw_bill
 
 
@@ -70,6 +70,113 @@ def equip(e, counts):
         e["speeds"] = kinds
 
 
+def downgrade_rows(f):
+    """Lower machine and speed tiers only when each machine covers its share.
+
+    Hold productivity modules fixed so upstream material demand cannot rise.
+    Direct pairs, distributed taps and measured smelting rows have additional
+    constraints that cannot be inferred from average throughput.
+    """
+    from .plan import MARGIN, items
+
+    tech = f.tech
+    allowed = speed_options(f)
+    beacons = [e for e in f.entities if e["name"] == "beacon"]
+    prices = {k: raw_cost(raw_bill(tech, {k: 1})) for k in SPEED}
+
+    @cache
+    def machine_price(name):
+        return raw_cost(raw_bill(tech, {name: 1}))
+
+    @cache
+    def choices(slots, tier):
+        return loadouts(tech, prices, slots, allowed[:tier])
+
+    def capacity(e, b, gain):
+        effects = tech.items[e.get("productivity_module", "productivity-module-3")]["effect"]
+        productivity = e.get("productivity", 0)
+        speed = tech.entities[e["name"]]["crafting_speed"]
+        hits = [a for a in beacons if coverage(tech, e, a)]
+        speed *= 1 + gain + productivity * effects["speed"] + broadcast(tech, hits)
+        out = items(f, b.key, "results").get(b.key, 1)
+        rate = 60 * float(out) * (1 + productivity * effects["productivity"])
+        return speed * rate / tech.recipes[b.key]["energy_required"]
+
+    totals = Counter()
+    eligible = []
+    for e in f.entities:
+        b = f.banks.get(e.get("bank"))
+        if (
+            not b
+            or e.get("macro")
+            or e.get("fixed_equipment")
+            or b.coupled
+            or b.beacons
+            or len(b.consumers) != 1
+            or e.get("recipe") != b.key
+        ):
+            continue
+        current = capacity(e, b, speed_gain(tech, e))
+        totals[b.id] += current
+        eligible.append((e, b, current))
+
+    changed = []
+    replacements = Counter()
+    for e, b, current in eligible:
+        # Speed slots are distributed unevenly within a bank. Preserve the
+        # aggregate margin as well as the share of every modified machine.
+        target = float(MARGIN * b.rate)
+        required = max(target / b.n, target - (totals[b.id] - current))
+        if current + 1e-8 < required:
+            continue
+        old = e["name"]
+        proto = tech.entities[old]
+        installed = module_bill([e])
+        tier = max((i for i, k in enumerate(allowed, 1) if installed[k]), default=0)
+        fixed = e.get("productivity", 0)
+        options = ASSEMBLERS[: ASSEMBLERS.index(old) + 1] if old in ASSEMBLERS else (old,)
+        valid = tech.machines_for(b.key, "nauvis")
+        best = machine_price(old) + sum(installed[k] * prices[k] for k in SPEED)
+        replacement = None
+        for name in options:
+            machine = tech.entities[name]
+            slots = machine.get("module_slots", 0) - fixed
+            if (
+                slots < 0
+                or name not in valid
+                or not available(f, name)
+                or footprint(tech, name, e["direction"]) != footprint(tech, old, e["direction"])
+                or (f.fluid(b.key) and machine.get("fluid_boxes") != proto.get("fluid_boxes"))
+            ):
+                continue
+            for cost, gain, counts in choices(min(slots, e.get("modules", 0)), tier):
+                total = machine_price(name) + cost
+                if total >= best:
+                    break
+                rate = capacity(dict(e, name=name), b, gain)
+                if required - 1e-8 <= rate <= current + 1e-8:
+                    best = total
+                    replacement = name, counts, rate
+                    break
+        if replacement:
+            e["name"], counts, rate = replacement
+            totals[b.id] += rate - current
+            equip(e, counts)
+            changed.append(e)
+            before = old, tuple(sorted(installed.items()))
+            after = e["name"], tuple(sorted(module_bill([e]).items()))
+            replacements[b.key, before, after] += 1
+    return changed, [
+        dict(
+            recipe=recipe,
+            before=dict(machine=before[0], modules=dict(before[1])),
+            after=dict(machine=after[0], modules=dict(after[1])),
+            count=count,
+        )
+        for (recipe, before, after), count in sorted(replacements.items())
+    ]
+
+
 def optimize(f):
     """Substitute cheaper local modules and shared beacons on a routed plan.
 
@@ -89,7 +196,7 @@ def optimize(f):
         for e in f.entities
         if e.get("recipe") or e["name"] in {"big-mining-drill", "electric-mining-drill"}
     ]
-    machines = [e for e in receivers if not e.get("macro")]
+    machines = [e for e in receivers if not e.get("macro") and not e.get("fixed_equipment")]
     current = [e for e in f.entities if e["name"] == "beacon"]
     incoming = {}
     targets = {}
@@ -142,7 +249,7 @@ def optimize(f):
             for v in range(y - dy, y + dy + 1):
                 potential[u, v].append(i)
     # Preserve the installed modules and received bonuses of fixed macros.
-    protected = [e for e in receivers if e.get("macro")]
+    protected = [e for e in receivers if e.get("macro") or e.get("fixed_equipment")]
     # Consider only empty pockets. Nothing moves to make space for a beacon.
     sites = {
         p: ids
@@ -316,6 +423,8 @@ def share_pairs(f, banks):
         if not b.coupled or f.types[b.coupled] != "electric-furnace":
             continue
         stages = (b.key, b.coupled)
+        if any(k in f.loadouts for k in stages):
+            continue
         if not all(_receives(tech, f.types[k]) for k in stages):
             continue
         final = b.rate / items(f, b.key, "results")[b.key]

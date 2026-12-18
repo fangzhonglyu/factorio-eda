@@ -8,6 +8,7 @@ from math import ceil
 import networkx as nx
 
 from ...bus.plan import _bins
+from ...equipment import effect
 from ..plan import RAW, SCIENCES
 from ..policy import beacon_mode, speed_bonus
 from .rates import lane_rate, multipliers, smelting
@@ -85,10 +86,12 @@ def local_inputs(f, k):
 
 def speed(f, k, modules):
     p = f.tech.entities[f.types[k]]
-    boost = speed_bonus(f)
+    # Exact slot choices include productivity's speed penalty. Keep the
+    # unbonused material balance as a conservative floor for output capacity.
+    boost = effect(f.tech, f.loadouts[k], "speed") if k in f.loadouts else modules * speed_bonus(f)
     return (
         Fraction(str(p["crafting_speed"]))
-        * (1 + modules * boost)
+        * (1 + boost)
         * 60
         / Fraction(str(f.tech.recipes[k]["energy_required"]))
     )
@@ -110,7 +113,7 @@ def row_throughput(f, key, coupled):
         source = f.tech.entities[f.types[coupled]].get("module_slots", 0)
         supply = speed(f, coupled, source) * items(f, coupled, "results")[coupled]
         return min(rate, supply / feed, 480 / feed, Fraction(110)) * 30 * out / MARGIN
-    if machine == "electric-furnace" and beacon_mode(f) != "off":
+    if machine == "electric-furnace" and key not in f.loadouts and beacon_mode(f) != "off":
         boost = multipliers(f.tech, 2, speed_bonus(f))[2]
         return min(speed(f, key, 0) * boost * out, Fraction(160)) * 12 / MARGIN
     return rate * 36 * out / MARGIN
@@ -125,7 +128,7 @@ def size(f, b):
     out = items(f, k, "results").get(k, 1)
     cycles = b.rate / out
     p = f.tech.entities[f.types[k]]
-    boost = speed_bonus(f)
+    boost = speed_bonus(f) if k not in f.loadouts else 0
     slots = p.get("module_slots", 0) if boost else 0
     ins = sorted(b.needs, key=lambda a: -b.needs[a])
     if b.coupled:
@@ -190,7 +193,7 @@ def size(f, b):
             )
             * MARGIN
         )
-        if k in SCIENCES:
+        if k in SCIENCES and k not in f.loadouts:
             # Size the final clock close to the requested rate to prevent
             # a faster branch from consuming the reserve of a slower one.
             candidates = []
@@ -273,6 +276,10 @@ def mapping(f):
         if not items(f, k, "results"):
             loads[k]["fluid"] = f.cycles[k]
     banks = {}
+    for key in sorted(f.targets.keys() & f.external.keys()):
+        # A parent output may be supplied directly by a fixed module.
+        g.add_node(key)
+        loads[key]["sink"] = Fraction(f.targets[key])
     for port, record in f.receivers.items():
         g.add_node(record["item"])
         loads[record["item"]][port] = Fraction(record["rate"])

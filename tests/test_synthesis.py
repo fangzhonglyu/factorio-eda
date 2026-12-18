@@ -168,7 +168,7 @@ def test_quality_chain_and_module_rounding(libraries):
     chain = tiers(t)
     assert chain == ("normal", "uncommon", "rare", "epic", "legendary")
     chance, speed = effects(t, chain, QualityModules("quality-module-3", 4, "legendary"))
-    assert (chance, speed) == (F(248, 1000), F(4, 5))
+    assert (chance, speed) == (F(1, 4), F(4, 5))
     grade = dict(distribution(t, chain, "normal", F(1, 10)))
     assert grade == dict(
         normal=F(9, 10),
@@ -301,6 +301,24 @@ def test_recycling_handles_off_grade_materials(libraries):
     )
     assert sum(r.cycles_per_minute for r in d.production.mining) <= 240
     d.validate(t)
+
+
+def test_recycling_rolls_and_multiple_crafting_categories(libraries):
+    tech = libraries["space-age"]
+    p = Problem.load(EXAMPLES / "open.json", tech)
+    scrap = operation(tech, p, Process("scrap", "scrap-recycling", 1))
+    output = {m.name: q for m, q in scrap.outputs}
+    assert output["solid-fuel"] == F(7, 100)
+    assert output["battery"] == output["stone"] == F(1, 25)
+    assert sum(output.values()) == F(3, 5)
+    recovery = operation(tech, p, Process("c", "electronic-circuit-recycling", 1))
+    assert dict(recovery.outputs) == {
+        Material("iron-plate"): F(1, 4),
+        Material("copper-cable"): F(3, 4),
+    }
+    emf = operation(tech, p, Process("emf", "electronic-circuit", 1, F(1, 2)))
+    assert emf.candidates == ("electromagnetic-plant",)
+    assert emf.outputs == ((Material("electronic-circuit"), F(3, 2)),)
 
 
 def test_migrate_normal_checkpoint(libraries, tmp_path):

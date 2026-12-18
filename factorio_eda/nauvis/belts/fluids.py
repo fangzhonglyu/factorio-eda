@@ -14,10 +14,30 @@ from .sites import STEPS
 # Materials crossing the boundary between the facing process banks and consumers.
 # Heavy oil instead runs directly from the refineries to the opposing intakes.
 TRUNKS = ("light-oil", "water", "petroleum-gas", "lubricant", "sulfuric-acid")
+TRUNK_OFFSETS = {name: 2 * (len(TRUNKS) - i) for i, name in enumerate(TRUNKS)}
 
 
-def _ports(f, recipe):
-    machine = f.tech.entities[f.types[recipe]]
+def header_clearance(f):
+    """West of the rows, reserve active pipes and a gap against foreign inlets."""
+    if "advanced-oil-processing" in f.cycles:
+        # The crude intake crosses the full spine, with room for its approach.
+        return max(TRUNK_OFFSETS.values()) + 3
+    # A battery or electric engine row still needs its header when the factory
+    # imports all its fluids. Only reserve columns that plumb() will actually use.
+    return max(
+        (
+            TRUNK_OFFSETS[p["name"]] + 1
+            for recipe in f.cycles
+            for field in ("ingredients", "results")
+            for p in f.tech.recipes[recipe][field]
+            if p["type"] == "fluid" and p["name"] in TRUNK_OFFSETS
+        ),
+        default=0,
+    )
+
+
+def _ports(f, recipe, machine_name=None):
+    machine = f.tech.entities[machine_name or f.types[recipe]]
     r = f.tech.recipes[recipe]
     for role, field in (("input", "ingredients"), ("output", "results")):
         ports = [p for p in machine["fluid_boxes"] if p["production_type"] == role]
@@ -65,7 +85,7 @@ def _mixed(f, solid_rows):
 
 def process_load(f, key):
     """Size the two-module refinery/cracking row for the selected speed tier."""
-    slots = 2 if speed_module(f) else 0
+    slots = 2 if key not in f.loadouts and speed_module(f) else 0
     return ceil(MARGIN * f.cycles[key] / speed(f, key, slots)), slots
 
 
@@ -201,6 +221,8 @@ def _pipe_path(f, start, goal, keepout, forbidden):
     """Find a land route to a header, avoiding machines, pins and foreign fluids."""
     r = f.terrain["radius"]
     tx, ty = goal
+    if getattr(f, "coverage", None) and not f.coverage.connected(start, goal):
+        return
     if goal in forbidden or goal in keepout or not f.free(*goal):
         return
     if start in keepout or start in forbidden or not f.free(*start):
@@ -388,17 +410,37 @@ def _gather(f, root, rates, forbidden, required, first):
     return capacity, wells, network
 
 
-def _oil(f, target):
-    """Price both refinery ends against whole fields, including boosted well capacity."""
-    f.group = "crude-oil"
+def discover_oil(f):
+    """Find clear pumpjack footprints before committing to a refinery or pipe route."""
     proto = f.tech.resources["crude-oil"]
     pumpjack = f.tech.entities["pumpjack"]
+    yield_row = proto["minable"]["results"][0]
     base = (
         60
         * pumpjack["mining_speed"]
-        * proto["minable"]["results"][0]["amount_min"]
+        * yield_row.get("amount", yield_row.get("amount_min"))
         / proto["minable"]["mining_time"]
     )
+    radius = f.terrain["radius"]
+    wells = [
+        [x, y, base * amount / proto["normal"]]
+        for (x, y), amount in f.resources.get("crude-oil", {}).items()
+        if -radius + 1 <= x < radius - 1
+        and -radius + 2 <= y < radius - 1
+        and f.free(x - 1, y - 2, 3, 4)
+    ]
+    boost = 1 + pumpjack["module_slots"] * float(speed_bonus(f))
+    return dict(
+        wells=wells,
+        required=float(f.raw["crude-oil"]) * 1.18,
+        capacity=sum(rate for _, _, rate in wells) * boost,
+    )
+
+
+def _oil(f, target):
+    """Price both refinery ends against whole fields, including boosted well capacity."""
+    f.group = "crude-oil"
+    survey = getattr(f, "extraction", {}).get("oil") or discover_oil(f)
     required = float(f.raw["crude-oil"]) * 1.18
     tx, ty = target
     header = {
@@ -413,18 +455,17 @@ def _oil(f, target):
         header.add((x - 3, y))
     forbidden = _keepout(f, "crude-oil")
     radius = f.terrain["radius"]
+    available = f.resources.get("crude-oil", {})
     rates = {
-        (x, y): base * amount / proto["normal"]
-        for (x, y), amount in f.resources.get("crude-oil", {}).items()
-        if -radius + 1 <= x < radius - 1
-        and -radius + 2 <= y < radius - 1
-        and f.free(x - 1, y - 2, 3, 4)
+        (x, y): rate
+        for x, y, rate in survey["wells"]
+        if (x, y) in available and f.free(x - 1, y - 2, 3, 4)
     }
-    boost = 1 + pumpjack["module_slots"] * float(speed_bonus(f))
+    boost = 1 + f.tech.entities["pumpjack"]["module_slots"] * float(speed_bonus(f))
     total = sum(rates.values()) * boost
     if total < required:
         raise ValueError(
-            f"Clear wells in the {radius}-tile survey provide at most {total:,.0f} of {required:,.0f} crude/min including reserve"
+            f"Clear wells in the {radius}-tile map provide at most {total:,.0f} of {required:,.0f} crude/min including reserve"
         )
     options = []
     for root in roots:
@@ -484,6 +525,8 @@ def _water(f, target):
     water = set(map(tuple, f.terrain["water"]))
     options = []
     for x, y in water:
+        if getattr(f, "coverage", None) and f.coverage.blocked(x, y):
+            continue
         for d, (dx, dy) in enumerate(STEPS):
             sx, sy = x - dx, y - dy
             if (sx, sy) in water or not f.free(sx, sy) or not f.free(sx - dx, sy - dy):
@@ -524,7 +567,7 @@ def plumb(f, solid_rows, *, west=-134, refinery_y=-58, water_y=-6, inset=False):
     At 60 SPM the inset refinery and cracking bank shares the east face
     with the mixed rows. It occupies 35×27 at (west, refinery_y-6).
     """
-    columns = {m: west - 2 * (len(TRUNKS) - i) for i, m in enumerate(TRUNKS)}
+    columns = {m: west - offset for m, offset in TRUNK_OFFSETS.items()}
     mixed = _mixed(f, solid_rows)
     edge = west if inset else min(columns.values()) - 2
     f.passages = []
@@ -558,17 +601,47 @@ def plumb(f, solid_rows, *, west=-134, refinery_y=-58, water_y=-6, inset=False):
     if "water" in f.raw and not f.external_refinery:
         _water(f, intake)
 
+    connect_inputs(f)
+
+
+def connect_inputs(f):
     # A pipe input is part of the real header. It never triggers a second
     # survey, a pumpjack or an implicit pump on the source side.
     from .outlets import _join, _taps
 
-    for key, (x, y) in f.inlets.items():
-        if key not in f.tech.fluids:
-            continue
+    contacts = defaultdict(list)
+    for m in f.macros:
+        for key, (x, y) in m["inlets"].items():
+            if key in f.tech.fluids:
+                contacts[key].append((x - 1, y))
+    # Fixed pipe networks may not substitute for a source on the parent.
+    # Connect each exposed inlet to the same parent distribution network.
+    internal = {
+        (floor(e["x"]), floor(e["y"])) for e in f.entities if e.get("macro") and e.get("fluid")
+    }
+    # Stamp standalone fluid supplies before growing any routes. Otherwise a
+    # run to the first fixed module can consume the next fluid's only inlet.
+    for key in contacts:
+        if key in f.inlets and not (_taps(f, key)[0] - internal):
+            f.group = "fluid-input"
+            _pipe(f, *f.inlets[key], key)
+    for key in dict.fromkeys([*(k for k in f.inlets if k in f.tech.fluids), *contacts]):
         f.group = "fluid-input"
-        sources, forbidden, buried, reach = _taps(f, key)
-        if not sources:
-            raise ValueError(f"No consuming header for {key}")
-        _join(f, key, (x, y), sources, forbidden, buried, reach)
-        terminal = next(e for e in reversed(f.entities) if e["x"] == x + 0.5 and e["y"] == y + 0.5)
-        terminal["inlet"] = True
+        if key in f.inlets:
+            x, y = f.inlets[key]
+            sources, forbidden, buried, reach = _taps(f, key)
+            sources -= internal
+            if sources:
+                _join(f, key, (x, y), sources, forbidden, buried, reach)
+            else:
+                raise ValueError(f"No consuming header for {key}")
+            terminal = next(
+                e for e in reversed(f.entities) if e["x"] == x + 0.5 and e["y"] == y + 0.5
+            )
+            terminal["inlet"] = True
+        for point in contacts[key]:
+            sources, forbidden, buried, reach = _taps(f, key)
+            sources -= internal
+            if not sources:
+                raise ValueError(f"Supply {key} as an input for this module")
+            _join(f, key, point, sources, forbidden, buried, reach)

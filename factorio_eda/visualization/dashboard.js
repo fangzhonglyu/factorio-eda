@@ -89,10 +89,11 @@ function replay(t,design=null){
     ["Blocks",["block","merge","fluids"],"#77ccbc"],
     ["Routing",["route"],"#ffad55"],
     ["Rerouting",["reroute","conflicts"],"#e78083"],
-    ["Polish",["sweep","trim"],"#b79ae5"],
-    ["Utilities",["controls","pipes","beacons","power"],"#c3cb82"]
+    ["Polish",["sweep","trim","cleanup","align"],"#b79ae5"],
+    ["Utilities",["controls","pipes","beacons","downgrade","power"],"#c3cb82"]
   ].filter(([,kinds])=>live||events.some(e=>kinds.includes(e.kind)));
   const actions={settled:"Placement complete",place:"Improve placement",legalize:"Separate fluid headers",block:"Place",merge:"Collect parallel outputs",fluids:"Connect fluids",route:"Route",conflicts:"Contested tiles",reroute:"Reroute",sweep:"Recover belts",trim:"Trim",controls:"Add flow controls",pipes:"Bury pipe runs",beacons:"Share beacons",power:"Wire power grid"};
+  Object.assign(actions,{cleanup:"Remove unused cell belts",align:"Align",downgrade:"Downgrade equipment"});
   const blockEvents=new Map(), images={};
   let last=events.length-1;
   let index=0, camera="core", playing=false, timer, current, hits=[], miniView;
@@ -102,6 +103,7 @@ function replay(t,design=null){
   let returnStep=null;
   const amber="#ffb350", teal="#64dac8", red="#ff7887", blue="#84b5f3";
   const label = e => {
+    if(e.kind==="route"&&e.item)return "Route "+title(e.item).toLowerCase();
     if(e.net!=null)return actions[e.kind]+" "+title(nets[e.net].item).toLowerCase();
     if(e.kind==="place")return e.step?"Placement · iteration "+number(e.step):"Initial placement";
     if(e.kind==="block")return "Place "+bank(e.key).toLowerCase();
@@ -138,6 +140,10 @@ function replay(t,design=null){
       if(e.key)blocks.set(e.key,e);
       if(e.net!=null)routes.set(e.net,e);
       if(e.kind==="pipes")parts=parts.filter(p=>p[0]!=="pipe"&&p[0]!=="pipe-to-ground");
+      if(e.remove){
+        const removed=new Set(e.remove.map(p=>p.join(",")));
+        parts=parts.filter(p=>!removed.has(p[1]+","+p[2]));
+      }
       if(e.add)parts.push(...e.add);
     }
     return {e:events[i],pose,previous,score,routes,blocks,parts};
@@ -147,6 +153,8 @@ function replay(t,design=null){
   let panel="step", collection=null,showOil=false;
   const tabs=["step","sites","cost"];
   const sites=()=>t.resources||[];
+  const groupedRoutes=events.filter(e=>e.kind==="route"&&e.add&&e.net==null);
+  $("cost-tab").hidden=!live&&!t.annealing?.length;
   $("sites-tab").hidden=!sites().length;
   function inspect(){
     mini.hidden=panel==="sites";
@@ -301,13 +309,15 @@ function replay(t,design=null){
       belts+=r.path.length;
       pairs+=metrics(r.path).pairs;
     }
-    $("totals").innerHTML=[[blocks.size+" / "+keys.length,"Blocks placed"],[routes.size+" / "+(nets.length||t.edges.length),"Nets routed"],[number(belts),"Belt entities"],[number(pairs),"Tunnel pairs"],[number(beacons),"Beacons"]]
+    const routesDone=routes.size+groupedRoutes.filter(route=>route.index<=index).length;
+    const routeCount=(nets.length||t.edges.length)+groupedRoutes.length;
+    $("totals").innerHTML=[[blocks.size+" / "+(keys.length||blockEvents.size),"Blocks placed"],[routesDone+" / "+routeCount,"Nets routed"],[number(belts),"Belt entities"],[number(pairs),"Tunnel pairs"],[number(beacons),"Beacons"]]
       .map(([v,s])=>`<div><strong>${v}</strong>${s}</div>`).join("");
     let name=actions[e.kind], prefix=phases[e.phase][0], info="", stats="", image="";
     if(e.net!=null){
       const n=nets[e.net],m=metrics(e.path),old=e.old&&metrics(e.old.path);
       name=title(n.item);image=icon(n.item);
-      prefix=({route:"Route",reroute:"Reroute",sweep:"Tunnel recovery",trim:"Path trimming"})[e.kind];
+      prefix=({route:"Route",reroute:"Reroute",sweep:"Tunnel recovery",trim:"Path trimming",align:"Belt alignment"})[e.kind];
       if(e.round && e.kind!=="sweep")prefix+=" · Round "+e.round;
       const delta=k=>old&&old[k]!==m[k]?`<span style="color:#a4afba">${old[k]} → </span>${m[k]}`:m[k];
       info=`<div class="stops"><i></i><span>${esc(bank(n.source))}</span><i></i><span>${esc(bank(n.consumer))}</span></div>`;
@@ -323,6 +333,11 @@ function replay(t,design=null){
       info=e.kind==="legalize"?"Separate adjacent fluid headers before building the blocks.":"Each step here is a new best layout found by simulated annealing. Lines show material connections.";
       if(e.kind==="settled")info="Last best placement at "+number(e.lastImprovement)+". "+(e.reason==="plateau"?"Under 0.1% gain over 12,000 proposals after cooling.":"The full placement budget was used.");
       stats=(e.kind!=="legalize"?row("Iteration",number(e.step)+" / "+number(t.iterations))+row("Placement cost",number(current.score,1))+row("Cost reduction",events[0].score?percent(1-current.score/events[0].score):"—"):"")+row(current.previous?"Blocks changed":"Production blocks",moved.length);
+    }else if(e.kind==="route"&&e.add){
+      name=title(e.item||"belt");image=icon(e.item||"turbo-transport-belt");
+      const pairs=e.add.filter(p=>p[7]==="input").length;
+      info="Connect the production rows and their terminals.";
+      stats=row("Surface belts",e.add.length-2*pairs)+row("Underground pairs",pairs);
     }else if(e.kind==="merge"){
       const names=[...new Set(e.add.map(p=>p[6]))];
       prefix="Output collection";
@@ -349,7 +364,7 @@ function replay(t,design=null){
       info=e.coupled?"Direct insertion from "+title(e.coupled).toLowerCase()+".":"Install machines, inserters and local belts at the selected site.";
       if(e.pair.length)info+=" Shared belt lanes carry "+e.pair.map(k=>title(k).toLowerCase()).join(" and ")+".";
       const siblings=keys.filter(k=>k.split("/")[0]===item);
-      stats=(siblings.length>1?row("Production row",(siblings.indexOf(e.key)+1)+" of "+siblings.length):"")+row("Row demand",number(e.demand,2)+" / min")+row("Machines",e.add.filter(a=>a[0].match(/assembling|furnace|chemical/)).length)+row("Inserters",e.add.filter(a=>a[0].endsWith("inserter")).length)+row("Entities added",e.add.length);
+      stats=(siblings.length>1?row("Production row",(siblings.indexOf(e.key)+1)+" of "+siblings.length):"")+(e.demand!=null?row("Row demand",number(e.demand,2)+" / min"):"")+row("Machines",e.machines??e.add.filter(a=>a[0].match(/assembling|furnace|chemical|foundry|oil-refinery/)).length)+row("Inserters",e.add.filter(a=>a[0].endsWith("inserter")).length)+row("Entities added",e.add.length);
     }else if(e.kind==="conflicts"){
       name="Contested tiles";prefix="Routing · Round "+e.round;
       info="Multiple paths claim the marked locations. The router raises the cost there and retries the affected connections.";
@@ -360,11 +375,14 @@ function replay(t,design=null){
         controls:"Meter outgoing branches with combinators after the belt paths are fixed.",
         pipes:"Replace straight pipe runs with underground spans. Taps stay connected.",
         beacons:"Fit shared transmitters and adjust machine modules around the completed routes.",
-        power:"Connect medium poles in the remaining gaps. The factory is ready for export."
+        cleanup:"Remove unused belt ends from production cells.",
+        downgrade:"Replace equipment with lower tiers that still cover demand.",
+        power:"Install the power infrastructure and connect the poles."
       }[e.kind];
       const counts=new Map();
-      for(const [kind] of e.add)counts.set(kind,(counts.get(kind)||0)+1);
+      for(const [kind] of e.add||[])counts.set(kind,(counts.get(kind)||0)+1);
       stats=Array.from(counts,([k,v])=>row(title(k),number(v))).join("");
+      if(e.remove)stats+=row(e.add?"Replaced":"Removed",number(e.remove.length));
       if(e.kind==="power")stats+=row("Copper wires",number(t.wires.length))+row("Total entities",number(report.entities??parts.length+Array.from(routes.values()).reduce((sum,r)=>sum+r.path.length,0)));
     }
     const tag=e.net!=null?"Net "+(e.net+1):"Step "+(index+1);
@@ -422,7 +440,8 @@ function replay(t,design=null){
       if(collection)box=collection.box;
       else if(e.path)box=bounds([...e.path,...(e.old?.path||[])],5);
       else if(e.conflicts)box=bounds(e.conflicts,5);
-      else if(e.add.length)box=bounds(e.add.map(p=>p.slice(1,3)),5);
+      else if(e.add?.length)box=bounds(e.add.map(p=>p.slice(1,3)),5);
+      else if(e.remove?.length)box=bounds(e.remove,5);
     }
     world.x=box.x+box.width/2;
     world.y=box.y+box.height/2;
@@ -463,7 +482,7 @@ function replay(t,design=null){
   const ground=document.createElement("canvas"), g=ground.getContext("2d");
   const radius=t.radius||384;
   ground.width=ground.height=2*radius;
-  const groundColors={"iron-ore":"#374b5e","copper-ore":"#563b31",coal:"#34363d",stone:"#575344","crude-oil":"#865bbb",water:"#183b58"};
+  const groundColors={lava:"#a24e27",calcite:"#a7a398","tungsten-ore":"#995bad","sulfuric-acid-geyser":"#bcaa3b","iron-ore":"#374b5e","copper-ore":"#563b31",coal:"#34363d",stone:"#575344","crude-oil":"#865bbb",water:"#183b58"};
   for(const [name,points] of Object.entries(t.terrain)){
     const size=name==="crude-oil"?3:1;
     g.fillStyle=groundColors[name]||"#353f4c";
@@ -491,6 +510,9 @@ function replay(t,design=null){
     }
   }
   const colors={
+    foundry:["#874933","#ff9558"],"cargo-landing-pad":["#355744","#98cf8e"],roboport:["#525f7a","#abbbda"],
+    "assembling-machine-1":["#535e6e","#91a7b7"],"assembling-machine-2":["#365e84","#87b8f5"],
+    "solar-panel":["#295e97","#88b9f8"],"accumulator":["#66847e","#bce4dc"],
     "electric-furnace":["#8a644b","#c49363"],"assembling-machine-3":["#326872","#69b6b1"],
     "chemical-plant":["#514977","#9b88d2"],"oil-refinery":["#564c72","#a498cb"],
     "big-mining-drill":["#425873","#859fbe"],"electric-mining-drill":["#466483","#9bbfda"],"pumpjack":["#635678","#b6a4d5"],
@@ -700,8 +722,12 @@ function replay(t,design=null){
   let drag;
   map.onwheel=ev=>{
     ev.preventDefault();$("tip").hidden=true;
+    if(typeof isPan==="function"&&isPan(ev)){
+      world.x+=ev.deltaX/world.z;world.y+=ev.deltaY/world.z;view("free");return;
+    }
     zoom(Math.exp(-clamp(ev.deltaY,-160,160)*.0026),ev.offsetX-world.w/2,ev.offsetY-world.h/2);
   };
+  if(typeof pinch==="function")pinch(map,zoom,lifetime.signal);
   map.onpointerdown=ev=>{
     map.setPointerCapture(ev.pointerId);
     drag={x:ev.clientX,y:ev.clientY,u:world.x,v:world.y};$("tip").hidden=true;
@@ -906,7 +932,7 @@ function replay(t,design=null){
   // Open on a long internal connection. The Home control starts at the initial packing.
   const demo=events.filter(e=>e.kind==="route"&&e.net>=nets.length/2&&nets[e.net].consumer!=="sink")
     .sort((a,b)=>metrics(b.path).length-metrics(a.path).length)[0];
-  seek(live?last:(demo?.index??0),false);
+  seek(live?last:primary.stage?0:(demo?.index??0),false);
   resize();
   Promise.all(Object.entries(icons).map(([k,src])=>{
     const img=images[k]=new Image();img.src=src;

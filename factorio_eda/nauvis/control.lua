@@ -1,5 +1,21 @@
 local t=require("terrain")
 local spec=helpers.json_to_table(require("plan"))
+-- In 2.1 remove_fluid takes a storage index and returns a fluid record.
+-- The named operation returning the actual quantity moved to extract_fluid.
+local legacy_fluids=script.active_mods.base:match("^2%.0%.")
+local function take_fluid(pipe, request)
+    if legacy_fluids then return pipe.remove_fluid(request) end
+    return pipe.extract_fluid(request)
+end
+local function flows()
+    local force,s=storage.test_force,storage.test_surface
+    local items=force.get_item_production_statistics(s)
+    local fluids=force.get_fluid_production_statistics(s)
+    local made,used=items.input_counts,items.output_counts
+    for name,count in pairs(fluids.input_counts) do made[name]=count end
+    for name,count in pairs(fluids.output_counts) do used[name]=count end
+    return {production=made,consumption=used}
+end
 local function export(s,force)
     local inv=game.create_inventory(1)
     local bp=inv[1]
@@ -13,9 +29,20 @@ local function export(s,force)
 end
 
 script.on_init(function()
-    local s=t.generate(spec.radius)
+    if spec.imported then game.surfaces.nauvis.peaceful_mode=true end
+    local s
+    if spec.blank then
+        -- Test a macro with just its configured feeds on a fresh, flat surface.
+        s=game.create_surface("eda-blank",{seed=spec.seed,peaceful_mode=true})
+        s.generate_with_lab_tiles=true
+        s.request_to_generate_chunks({0,0},math.ceil(spec.radius/32)+1)
+        s.force_generate_chunk_requests()
+    else
+        s=t.generate(spec.radius)
+    end
     assert(s.map_gen_settings.seed==spec.seed)
-    local f=game.forces.player
+    -- Capture and measure only new entities when testing an existing world.
+    local f=spec.imported and game.create_force("factorio-eda-test") or game.forces.player
     f.research_all_technologies()
     local objects={}
     local ports={}
@@ -48,6 +75,8 @@ script.on_init(function()
         local e=s.create_entity(info)
         assert(e and e.position.x==x and e.position.y==y and e.direction==p.direction,"Build error "..p.name.." at "..x..","..y)
         if p.underground then assert(e.belt_to_ground_type==p.underground,"Tunnel end reversed") end
+        if p.input_priority then e.splitter_input_priority=p.input_priority end
+        if p.output_priority then e.splitter_output_priority=p.output_priority end
         objects[i]=e
         if p.recipe and e.type=="assembling-machine" then
             e.set_recipe(p.recipe)
@@ -59,7 +88,12 @@ script.on_init(function()
             storage.machines[k]=storage.machines[k] or {}
             table.insert(storage.machines[k],e)
         end
-        if p.speeds then
+        if p.loadout then
+            for _,name in ipairs(p.loadout) do
+                local n=e.get_module_inventory().insert{name=name,count=1}
+                assert(n==1,"could not install "..name.." in "..e.name)
+            end
+        elseif p.speeds then
             for _,name in ipairs({"speed-module","speed-module-2","speed-module-3"}) do
                 local count=p.speeds[name]
                 if count then
@@ -114,14 +148,15 @@ script.on_init(function()
             join(sum,conn.combinator_output_green,sum,conn.combinator_input_green)
             join(sum,conn.combinator_output_green,belt,conn.circuit_green)
             local signal={type="virtual",name="signal-Q"}
-            mul.get_or_create_control_behavior().parameters={first_signal={type="item",name=p.item},second_constant=3600,operation="*",output_signal=signal}
+            local scale=p.quota_scale or 1
+            mul.get_or_create_control_behavior().parameters={first_signal={type="item",name=p.item},second_constant=3600*scale,operation="*",output_signal=signal}
             sum.get_or_create_control_behavior().parameters={first_signal=signal,second_constant=p.quota,operation="-",output_signal=signal}
             -- Limit startup credit. A lane that has been idle for minutes
             -- must not monopolize the trunk when material arrives again.
             join(sum,conn.combinator_output_red,clamp,conn.combinator_input_red)
             join(clamp,conn.combinator_output_red,mul,conn.combinator_input_red)
             clamp.get_or_create_control_behavior().parameters={
-                conditions={{first_signal=signal,comparator="<",constant=-p.quota*240-10800}},
+                conditions={{first_signal=signal,comparator="<",constant=-p.quota*240-10800*scale}},
                 outputs={{signal={type="item",name=p.item},copy_count_from_input=false}}}
             local ctrl=belt.get_or_create_control_behavior()
             ctrl.read_contents=true
@@ -138,6 +173,14 @@ script.on_init(function()
         assert(belt,"Missing output")
         table.insert(storage.sinks,belt)
     end
+    storage.feeds={}
+    for _,p in ipairs(spec.test_inputs or {}) do
+        local fluid=prototypes.fluid[p.name]~=nil
+        local point={p.x+.5,p.y+.5}
+        local entry=s.find_entity(fluid and "pipe" or "turbo-transport-belt",point)
+        assert(entry,"Missing input for "..p.name)
+        table.insert(storage.feeds,{entry=entry,fluid=fluid,name=p.name,rate=p.rate,credit=0,side=1})
+    end
     export(s,f)
     if spec.test_pole then
         local p=spec.test_pole
@@ -145,11 +188,19 @@ script.on_init(function()
         local connector=relay.get_wire_connector(defines.wire_connector_id.pole_copper,true)
         connector.connect_to(wire(p[3]))
     end
-    local p=spec.power
-    local power=s.create_entity{name="electric-energy-interface",position=p,force=f}
-    power.electric_buffer_size=1000000000
-    power.power_production=100000000
-    power.power_usage=0
+    local power
+    if spec.power then
+        power=s.create_entity{name="electric-energy-interface",position=spec.power,force=f}
+        power.electric_buffer_size=1000000000
+        power.power_production=100000000
+        power.power_usage=0
+    else
+        -- Exercise the built solar field and storage through the real day/night cycle.
+        for _,e in ipairs(objects) do
+            if e.name=="solar-panel" then power=e break end
+        end
+        assert(power and power.electric_network_id,"No connected solar supply")
+    end
     local missing={}
     for i,e in ipairs(objects) do
         if e.electric_network_id and e.electric_network_id~=power.electric_network_id then
@@ -160,15 +211,19 @@ script.on_init(function()
     helpers.write_file("missing.json",helpers.table_to_json(missing),false)
     assert(#missing==0,"Disconnected power grid")
     helpers.write_file("map-exchange.txt",game.get_map_exchange_string(),false)
-    local ground={}
-    for y=spec.belt_only and -320 or -196,172,2 do
-        local row={}
-        for x=-260,112,2 do
-            row[#row+1]=s.get_tile(x,y).name
+    -- Only the offline demo viewer needs its fixed map crop. Small test
+    -- surfaces may have no tiles at these distant coordinates.
+    if not spec.blank and not spec.live then
+        local ground={}
+        for y=spec.belt_only and -320 or -196,172,2 do
+            local row={}
+            for x=-260,112,2 do
+                row[#row+1]=s.get_tile(x,y).name
+            end
+            ground[#ground+1]=row
         end
-        ground[#ground+1]=row
+        helpers.write_file("ground.json",helpers.table_to_json(ground),false)
     end
-    helpers.write_file("ground.json",helpers.table_to_json(ground),false)
     storage.rows={}
     for _,row in ipairs(spec.probes or {}) do
         local stations={}
@@ -186,6 +241,12 @@ script.on_init(function()
     for i=1,#spec.sinks do storage.counts[i]=0 storage.totals[i]=0 end
     storage.ring={}
     storage.elapsed=0
+    if spec.live then
+        storage.test_force=f
+        storage.test_surface=s
+        storage.flowBase=flows()
+        storage.flowHistory={}
+    end
     f.chart(s,{{-spec.radius,-spec.radius},{spec.radius,spec.radius}})
 end)
 
@@ -198,7 +259,7 @@ script.on_event(defines.events.on_player_created,function(ev)
     ui.add{type="label",name="counts",caption="Cold start · waiting for the first items"}
     for _,v in ipairs({1,4,12}) do ui.add{type="button",name="science_speed_"..v,caption=v.."×"} end
     p.print("Nauvis · seed "..spec.seed.." · peaceful. Counters collect items at the output belts.")
-    p.print("Use the speed buttons during startup. External power is provided.")
+    p.print(spec.power and "External power is provided." or "This factory runs on solar power and accumulators.")
 end)
 
 script.on_event(defines.events.on_gui_click,function(ev)
@@ -247,11 +308,31 @@ end
 
 script.on_event(defines.events.on_tick,function()
     storage.elapsed=storage.elapsed+1
+    -- Only the separate benchmark scenario has feeds. Never bank a backlog
+    -- when the receiving belt or pipe has no room.
+    for _,p in ipairs(storage.feeds) do
+        if p.fluid then
+            p.entry.insert_fluid{name=p.name,amount=p.rate/3600}
+        else
+            p.credit=p.credit+p.rate
+            if p.credit>=3600 then
+                for attempt=1,2 do
+                    local line=p.entry.get_transport_line(p.side)
+                    p.side=3-p.side
+                    if line.insert_at_back{name=p.name,count=1} then
+                        p.credit=p.credit-3600
+                        break
+                    end
+                end
+                p.credit=math.min(3600,p.credit)
+            end
+        end
+    end
     for i,b in ipairs(storage.sinks) do
         if b.valid then
             local sink=spec.sinks[i]
             if sink.kind=="fluid" then
-                storage.counts[i]=storage.counts[i]+b.remove_fluid{name=sink.name,amount=sink.rate/3600}
+                storage.counts[i]=storage.counts[i]+take_fluid(b,{name=sink.name,amount=sink.rate/3600})
             else
                 for side=1,2 do
                     storage.counts[i]=storage.counts[i]+b.get_transport_line(side).remove_item{name=sink.name,count=100}
@@ -283,6 +364,25 @@ script.on_event(defines.events.on_tick,function()
     storage.ring[slot]=storage.counts
     storage.counts={}
     for i=1,#spec.sinks do storage.counts[i]=0 end
+    if spec.live and storage.elapsed%300==0 then
+        local rates={}
+        for i,p in ipairs(spec.sinks) do
+            if not p.byproduct then rates[p.name]=(rates[p.name] or 0)+storage.totals[i] end
+        end
+        -- Factory production can precede delivery or feed another recipe.
+        -- Use actual game counters for this force and surface only.
+        local position=storage.elapsed%3600
+        local prior=storage.flowHistory[position] or storage.flowBase
+        local current=flows()
+        storage.flowHistory[position]=current
+        local produced,consumed={},{}
+        for name in pairs(rates) do
+            produced[name]=(current.production[name] or 0)-(prior.production[name] or 0)
+            consumed[name]=(current.consumption[name] or 0)-(prior.consumption[name] or 0)
+        end
+        local sample={second=storage.elapsed/60,rates=rates,produced=produced,consumed=consumed}
+        helpers.write_file("progress.jsonl",helpers.table_to_json(sample).."\n",true)
+    end
     local text=string.format("%02d:%02d    Last 60 s",math.floor(storage.elapsed/3600),math.floor(storage.elapsed/60)%60)
     for i,p in ipairs(spec.sinks) do text=text.."   ["..(p.kind or "item").."="..p.name.."] "..math.floor(storage.totals[i]+0.5) end
     for _,p in pairs(game.connected_players) do

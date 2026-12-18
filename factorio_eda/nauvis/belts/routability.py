@@ -4,6 +4,7 @@ from collections import Counter
 from functools import cache
 from math import floor
 
+from ...coverage import unavailable
 from ...optimization import footprint
 from .path import STEPS, _existing, _Grid
 from .power import POLE, critical_sites
@@ -33,12 +34,14 @@ def estimate(f, nets, *, pitch=8):
     reach = f.tech.entities[UG]["max_distance"]
     endpoints = Counter(p for n in nets for p in {n.start[:2], n.end[:2]})
     obstacles = f.occupied | f.blocked
-    blocked_pins = {p for p, count in endpoints.items() if p in obstacles or count > 1}
+    blocked_pins = {
+        p for p, count in endpoints.items() if p in obstacles or unavailable(f, *p) or count > 1
+    }
     blocked = obstacles | endpoints.keys()
     protected = critical_sites(f, nets)
     tight, missing = 0, []
     for e, xs, ys in power_windows(f):
-        free = sum((i, j) not in blocked for i in xs for j in ys)
+        free = sum((i, j) not in blocked and not unavailable(f, i, j) for i in xs for j in ys)
         if not free:
             missing.append([floor(e["x"]), floor(e["y"])])
         if free <= min(len(xs), len(ys)):
@@ -69,14 +72,14 @@ def estimate(f, nets, *, pitch=8):
             for heading in (d, (d + 1) % 4, (d - 1) % 4) if turn else (d,):
                 dx, dy = STEPS[heading]
                 p = x + direction * dx, y + direction * dy
-                if p == other[:2] or p not in blocked:
+                if p == other[:2] or (p not in blocked and not unavailable(f, *p)):
                     break
             else:
                 dx, dy = STEPS[d]
                 landing = False
                 for step in range(0, reach + 1 if tunnel else 0):
                     p = x + direction * dx * step, y + direction * dy * step
-                    if (*p, d % 2) in buried:
+                    if (*p, d % 2) in buried or unavailable(f, *p):
                         break
                     if step >= 2 and (p == other[:2] or p not in blocked):
                         landing = True
@@ -115,7 +118,9 @@ def legalize(f, bs, sites, west, width, bottom, *, mines=None, radius=3):
     if not hasattr(f, "repairs"):
         f.repairs = []
     sites = dict(sites)
-    blocked = f.blocked | set(f.outlets.values())
+    plan = getattr(f, "extraction", {})
+    fixed = plan.get("fixedOutputs", []) if plan.get("snap") else f.outlets
+    blocked = f.blocked | {f.outlets[key] for key in fixed}
     # The floorplan can propose mobile extraction. The provisional drill
     # positions inform wirelength, but must not compete with final equipment.
     if not getattr(f, "extraction", {}).get("provisional"):
@@ -141,6 +146,8 @@ def legalize(f, bs, sites, west, width, bottom, *, mines=None, radius=3):
             k != key and x < c + 2 and u + 2 > a and y < d and v > b
             for k, (a, b, c, d) in rectangles.items()
         ):
+            return True
+        if getattr(f, "coverage", None) and not f.coverage.contains(x - 1, y, u - x + 2, v - y):
             return True
         return any((i, j) in blocked for i in range(x - 1, u + 1) for j in range(y, v))
 
@@ -190,7 +197,8 @@ def legal_contacts(f, bs, sites, ports, mines, west, inset):
     width = f.window_width
     reach = f.tech.entities[UG]["max_distance"]
     occupied = f.occupied | f.blocked | set(f.outlets.values())
-    fixed_pins = {p[:2] for group in mines.values() for p in group}
+    direct = getattr(f, "extraction", {}).get("directInputs", [])
+    fixed_pins = {p[:2] for key, group in mines.items() if key not in direct for p in group}
     occupied.update(fixed_pins)
     _, incoming, buried = _existing(f, reach)
     occupied.update(incoming)
@@ -210,6 +218,7 @@ def legal_contacts(f, bs, sites, ports, mines, west, inset):
         job.entities = []
         job.occupied = set()
         job.blocked = set()
+        job.coverage = None
         job.sockets = set()
         origin = replace(sites[key], left=0, center=0, flip=flip)
         emitted, received, _ = stage(job, replace(bs[key]), origin, out, dict(inputs))
@@ -251,6 +260,7 @@ def legal_contacts(f, bs, sites, ports, mines, west, inset):
             p = a, b
             return (
                 p not in occupied
+                and not unavailable(f, a, b)
                 and not used[p]
                 and not exits[p]
                 and p not in body
@@ -264,7 +274,7 @@ def legal_contacts(f, bs, sites, ports, mines, west, inset):
         dx, dy = STEPS[d]
         for distance in range(reach + 1):
             u, v = x + sign * dx * distance, y + sign * dy * distance
-            if (u, v, d % 2) in buried:
+            if (u, v, d % 2) in buried or unavailable(f, u, v):
                 break
             if distance >= 2 and free(u, v):
                 return False
@@ -272,7 +282,7 @@ def legal_contacts(f, bs, sites, ports, mines, west, inset):
 
     def valid(layout):
         body, ends, pins, _ = layout
-        if not body.isdisjoint(occupied) or any(used[p] for p in body):
+        if not body.isdisjoint(occupied) or any(used[p] or unavailable(f, *p) for p in body):
             return False
         if any(exits[x, y] or blocked_pin((x, y, d, s), body, ends) for x, y, d, s in pins):
             return False
@@ -289,6 +299,8 @@ def legal_contacts(f, bs, sites, ports, mines, west, inset):
                 for name, d in inputs.items()
             }
             yield site, (out, reverse)
+        if getattr(f, "row_lock", None):
+            return
         lo, hi = bounds(bs[k])
         mirrored = replace(site, flip=-site.flip, center=site.center + site.flip * (lo + hi))
         yield mirrored, orientation
@@ -452,7 +464,7 @@ def repair_access(f, nets, paths, observer=None, limit=32):
     hard = f.occupied | f.blocked
     windows = []
     for e, xs, ys in power_windows(f):
-        free = {(i, j) for i in xs for j in ys if (i, j) not in hard}
+        free = {(i, j) for i in xs for j in ys if (i, j) not in hard and not unavailable(f, i, j)}
         if free:
             windows.append((e, free))
         else:

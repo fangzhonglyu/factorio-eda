@@ -11,23 +11,41 @@ from .area import regions
 from .render import belt_manifest
 
 
-def summary(plan, records):
+def summary(plan, records, *, warmup=8, minutes=4):
     full = [r for r in records if r["second"] % 60 == 0]
     # The game records rolling 60-second counts every 30 seconds. Only whole
     # minutes enter the throughput calculation, so nothing is counted twice.
-    final = [r for r in full if 540 <= r["second"] <= 720]
+    seconds = [60 * m for m in range(warmup + 1, warmup + minutes + 1)]
+    final = [r for r in full if r["second"] in seconds]
     modules = module_bill(plan["entities"])
     counts = Counter(e["name"] for e in plan["entities"])
-    passed = [r["second"] for r in final] == [540, 600, 660, 720] and all(
-        not r["uncovered"]
-        and r["cells"] == counts["roboport"]
-        and len(r["totals"]) == len(plan["sinks"])
-        and all(
-            q + (0.01 if s.get("kind") == "fluid" else 0)
-            >= plan.get("targets", {}).get(s["name"], s.get("rate", plan["rate"]))
-            for q, s in zip(r["totals"], plan["sinks"], strict=True)
+    complete = [r["second"] for r in final] == seconds and all(
+        len(r["totals"]) == len(plan["sinks"]) for r in final
+    )
+    outputs = []
+    for i, sink in enumerate(plan["sinks"]):
+        name = sink["name"]
+        target = plan.get("targets", {}).get(name, sink.get("rate", plan["rate"]))
+        samples = [r["totals"][i] for r in final if i < len(r["totals"])]
+        tolerance = 0.01 if sink.get("kind") == "fluid" else 0
+        outputs.append(
+            dict(
+                name=name,
+                counts=samples,
+                average=sum(samples) / len(samples) if samples else None,
+                target=target,
+                passed=complete and all(q + tolerance >= target for q in samples),
+            )
         )
-        for r in final
+    # Co-products have a drain rate to avoid backpressure, not a delivery target.
+    passed = (
+        complete
+        and all(
+            o["passed"]
+            for o, s in zip(outputs, plan["sinks"], strict=True)
+            if not s.get("byproduct")
+        )
+        and all(not r["uncovered"] and r["cells"] == counts["roboport"] for r in final)
     )
     return {
         "seed": plan["seed"],
@@ -40,14 +58,7 @@ def summary(plan, records):
         "recipes": len(plan["cycles"]),
         "target": plan["rate"],
         "passed": passed,
-        "outputs": [
-            {
-                "name": s["name"],
-                "counts": [v["totals"][i] for v in final],
-                "average": sum(v["totals"][i] for v in final) / len(final) if final else None,
-            }
-            for i, s in enumerate(plan["sinks"])
-        ],
+        "outputs": outputs,
         "minutes": [r["totals"] for r in full],
     }
 

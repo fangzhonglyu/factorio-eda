@@ -10,10 +10,11 @@ from functools import cache
 from pathlib import Path
 from shutil import copyfile
 
+from ..coverage import existing_claims
 from ..nauvis.belts.compact import DEFAULTS, ranked
 from ..nauvis.belts.sites import drill_rate
+from ..nauvis.blueprint import export_blueprint
 from ..nauvis.plan import FLUID_OUTPUTS, RAW
-from ..nauvis.run import build
 from ..nauvis.terrain import generate
 from ..technology.engine import DEFAULT_ENGINE
 from ..technology.library import Technology
@@ -38,7 +39,7 @@ def catalog(tech):
         for key, recipe in tech.recipes.items():
             if (
                 key in available
-                or recipe["category"] not in categories
+                or categories.isdisjoint(recipe.get("categories", [recipe["category"]]))
                 or recipe.get("surface_conditions")
             ):
                 continue
@@ -103,7 +104,7 @@ def validate(order, items):
         if type(value) is not int or not low <= value <= high:
             raise ValueError(f"{key.capitalize()} must be between {low} and {high}")
     if type(order["export"]) is not bool:
-        raise ValueError("Choose whether to export through Factorio")
+        raise ValueError("Choose whether to export a blueprint")
     return order
 
 
@@ -127,17 +128,25 @@ def check_collectors(tech, targets, terrain):
                     total[resource] += amount * rate
         return total
 
+    claims = existing_claims(tech, terrain)
     for key in RAW:
         needed = sum(rate * cost(name)[key] for name, rate in targets.items())
         if not needed:
             continue
         # Even with perfect packing, a drill has to cover at least one ore
         # tile in its footprint. Bound the footprint union before synthesis.
-        patches = {(x // 5, y // 5) for x, y, _ in terrain["resources"].get(key, ())}
+        taken = claims.get(key, ())
+        patches = {
+            (x // 5, y // 5)
+            for x, y, _ in terrain["resources"].get(key, ())
+            if (x, y) not in taken
+        }
         limit = 4 * len(patches) * drill_rate(tech, key)
         if needed > limit:
+            note = f" Existing miners already use {len(taken):,} tiles." if taken else ""
             raise ValueError(
-                f"The surveyed {key} patches cannot fit enough drills for {float(needed):,.0f}/min"
+                f"The loaded {key} patches cannot fit enough drills for {float(needed):,.0f}/min."
+                f"{note} Load more chunks in Map or add {key} as an input in Planning."
             )
 
 
@@ -175,10 +184,10 @@ def survey(folder, export, engine, seed=77):
 
 def compile_order(folder, order, send, engine=DEFAULT_ENGINE):
     seed = order.get("mapSeed", 77)
-    send("stage", f"Surveying peaceful Nauvis · map {seed}")
+    send("stage", f"Loading peaceful Nauvis · map {seed}")
     tech = Technology.load(LIBRARY)
     validate(order, catalog(tech))
-    terrain = survey(folder, order["export"], engine, seed)
+    terrain = survey(folder, False, engine, seed)
     check_collectors(tech, order["targets"], terrain)
     send(
         "terrain",
@@ -233,8 +242,8 @@ def compile_order(folder, order, send, engine=DEFAULT_ENGINE):
     )
     send("selected", result)
     if order["export"]:
-        send("stage", "Exporting the selected layout in Factorio")
-        build(folder, engine=engine, factory=f)
+        send("stage", "Encoding the selected layout as a Factorio blueprint")
+        (folder / "blueprint.txt").write_text(export_blueprint(f, "Factorio EDA"))
         result["blueprint"] = True
     result["state"] = "complete"
     return result

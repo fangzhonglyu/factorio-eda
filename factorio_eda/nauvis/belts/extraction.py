@@ -18,6 +18,7 @@ from ...technology.library import Technology
 from ..plan import RAW, terrain_keepouts
 from ..policy import available, speed_module, speed_options
 from .economy import SPEED, loadouts, raw_cost
+from .fluids import header_clearance
 from .rates import lane_rate
 from .raw import raw_bill
 from .routes import BELT, SPLIT, UG
@@ -247,7 +248,10 @@ def _centers(survey, profiles, cells):
     amounts = np.zeros((bottom - top, right - left), np.int64)
     amounts[y - top, x - left] = q
     ore = survey.ore[crop]
-    foreign = integral((ore != 0) & (ore != ore[y[0] - top, x[0] - left]))
+    foreign = (ore != 0) & (ore != ore[y[0] - top, x[0] - left])
+    if survey.coverage.partial:
+        foreign |= (survey.coverage.tiles[crop] & survey.coverage.UNKNOWN) != 0
+    foreign = integral(foreign)
     stock = integral(amounts)
     centers = {}
     for drill in profiles.values():
@@ -308,10 +312,16 @@ def floorplan_settings(values, targets, radius):
     drill = values.get("drill", MIXED)
     if drill not in (*TYPES, MIXED, "auto"):
         raise ValueError("Select mixed, big, electric or automatic drill assignment")
+    snap = values.get("snap", False)
+    if type(snap) is not bool:
+        raise ValueError("Choose whether to snap interface pins to the floorplan edges")
+    nearest = values.get("nearest", False)
+    if type(nearest) is not bool:
+        raise ValueError("Choose whether to use the nearest clear center")
     for key in ("width", "height"):
         n = values.get(key)
         if n is not None and (type(n) is not int or not 1 <= n < 2 * radius):
-            raise ValueError(f"Floorplan {key} must be a positive tile count within the survey")
+            raise ValueError(f"Floorplan {key} must be a positive tile count inside the map")
     center = values.get("center")
     if center is not None:
         if (
@@ -319,7 +329,7 @@ def floorplan_settings(values, targets, radius):
             or len(center) != 2
             or any(type(v) is not int or not -radius <= v < radius for v in center)
         ):
-            raise ValueError("Choose a center tile inside the surveyed area")
+            raise ValueError("Choose a center tile inside the loaded area")
         center = tuple(center)
     pins = values.get("pins", {})
     if not isinstance(pins, dict):
@@ -333,7 +343,7 @@ def floorplan_settings(values, targets, radius):
         x, y = xy
         if not -radius + 2 <= x < radius - 2 or not -radius <= y < radius:
             raise ValueError(
-                f"The {key} pin requires an approach and an eastward exit within the surveyed bounds"
+                f"The {key} pin requires an approach and an eastward exit inside the map"
             )
         if any(y == v and abs(x - u) < 2 for u, v in fixed.values()):
             raise ValueError("The requested output pins overlap")
@@ -347,14 +357,14 @@ def floorplan_settings(values, targets, radius):
             raise ValueError(f"Use integer x and y for the {key} input pin")
         x, y = xy
         if not (-radius + 1 <= x < radius - 3 and -radius + 1 <= y < radius - 1):
-            raise ValueError(
-                f"The {key} input needs room for its eastward approach within the survey"
-            )
+            raise ValueError(f"The {key} input needs room for its eastward approach inside the map")
         if any(abs(x - u) < 5 and abs(y - v) < 3 for u, v in inlets.values()):
             raise ValueError("The requested input pins overlap")
         inlets[key] = (x, y)
     return dict(
         inputPins=inlets,
+        snap=snap,
+        nearest=nearest,
         density=density,
         center=center,
         objective=objective,
@@ -606,6 +616,7 @@ def _assignment(
     *,
     obstacles=None,
     travel=None,
+    coverage=None,
 ):
     """Match all consumers to disjoint tracks. Enumerate up to 256 fanout variants."""
     chosen = []
@@ -614,7 +625,12 @@ def _assignment(
     for key, options_by_type in profiles.items():
         banks = [b for b in sources if b.key == key]
         groups = _groups(banks) if travel is None else [[[b]] for b in banks]
-        tracks = [r for r, pid in owner.items() if pid.split("/")[0] == key]
+        tracks = [
+            row
+            for row, pid in owner.items()
+            if pid.split("/")[0] == key
+            and (coverage is None or coverage.connected(target, (row.x, row.y)))
+        ]
         if len(tracks) < len(banks):
             return None
         segments = [
@@ -718,13 +734,17 @@ def _validate_pins(f, fixed, inputs):
         if taken.intersection(port):
             raise ValueError(f"The {key} output overlaps another pinned approach")
         taken.update(port)
-        if x - approach < -f.survey.radius or not f.free(x - approach, y, approach + 2, 1):
+        if getattr(f, "coverage", None):
+            f.coverage.require(f"The {key} output", x - approach, y, approach + 2, 1)
+        if x - approach < -f.terrain["radius"] or not f.free(x - approach, y, approach + 2, 1):
             raise ValueError(f"The {key} output or eastward exit is obstructed at {(x, y)}")
     for key, (x, y) in inputs.items():
         if key not in getattr(f, "inputs", {}):
             raise ValueError(f"Unknown external input pin {key}")
         if any(x - 1 <= i <= x + 3 and y - 1 <= j <= y + 1 for i, j in taken):
             raise ValueError(f"The {key} input overlaps a pinned output approach")
+        if getattr(f, "coverage", None):
+            f.coverage.require(f"The {key} input", x - 1, y - 1, 5, 3)
         if not f.free(x - 1, y - 1, 5, 3):
             raise ValueError(f"The {key} input or eastward approach is obstructed at {(x, y)}")
 
@@ -737,37 +757,33 @@ def _pin_rects(tech, outlets, inlets):
         yield x - 1, y - 1, x + 4, y + 2
 
 
-def extract(f, banks, west, bottom, width, height, wet, settings, progress=None):
-    """Reserve a production window, optimize drill templates, and emit the needed subset."""
+@dataclass(frozen=True)
+class _Window:
+    west: int
+    bottom: int
+    box: tuple
+    outlets: dict
+    inlets: dict
+    center: tuple
+
+    def interface(self, width, height, clearance, fixed_inputs):
+        left = next(
+            (x + 1 for k, (x, _) in self.inlets.items() if k not in fixed_inputs),
+            self.west - clearance,
+        )
+        return dict(
+            x=left, y=self.bottom - height + 1, width=self.west + width - left, height=height
+        )
+
+
+def _sites(f, banks, west, bottom, width, height, clearance, settings):
+    """Pair each clear window with the actual port positions it can support."""
     survey = f.survey
-    fixed = settings["pins"]
-    inputs = settings.get("inputPins", {})
-    _validate_pins(f, fixed, inputs)
-    sources = [b for b in banks.values() if b.key in RAW]
-    names = tuple(name for name in TYPES.values() if available(f, name))
-    mode = settings["drill"]
-    if sources and (not names or mode in TYPES and TYPES[mode] not in names):
-        raise ValueError("Unlock a compatible mining drill or change the floorplan drill selection")
-    prices = _prices(f.tech)
-    blocked = np.diff(np.diff(survey.land, axis=0), axis=1).astype(bool)
-    templates, owners = _peak_rows(
-        survey,
-        blocked,
-        settings.get("center") or (0, 0),
-        prices,
-        progress,
-        names=names,
-        speed=speed_module(f),
-    )
-    profiles, frontiers = _profiles(
-        f, sources, names if mode not in TYPES else (TYPES[mode],), prices
-    )
-    # A mixed optimum may split runs where a particular demand needs a
-    # single long feed. Try the single-type layouts if no mixed subset fits.
-    modes = [mode] if mode in TYPES else [MIXED] + [k for k, n in TYPES.items() if n in names]
+    fixed, inputs = settings["pins"], settings["inputPins"]
+    snap = settings["snap"]
     # Use the actual rail pitch on a small module. Large map-derived outlet
     # offsets would dominate the footprint of a single row or cell.
-    compact = bool(f.inputs) and not wet and not any(f.fluid(b.key) for b in banks.values() if b.n)
+    compact = bool(f.inputs) and not clearance
     offsets = {}
     inputs_y = {}
     if compact:
@@ -783,19 +799,196 @@ def extract(f, banks, west, bottom, width, height, wet, settings, progress=None)
         bottom,
         width,
         height,
-        wet,
+        clearance,
         f.outlets,
         fixed=fixed,
         center=settings.get("center"),
+        nearest=settings["nearest"],
         input_pins=inputs,
         outlet_offsets=offsets,
+        snap=snap,
     ):
         inlets = survey.inlet_sites(
-            getattr(f, "inputs", {}), inputs, box, out, tight=compact, offsets=inputs_y
+            f.inputs,
+            inputs,
+            (u - clearance - 3, *box[1:]) if snap else box,
+            out,
+            tight=compact or snap,
+            offsets=inputs_y,
+            snap=snap,
+            links=f.links,
         )
         if inlets is None:
             continue
         target = (u + width // 2, v - (height - 1) // 2)
+        if f.coverage.partial and any(
+            not f.coverage.connected(target, p) for p in (*out.values(), *inlets.values())
+        ):
+            if settings.get("center"):
+                raise ValueError(
+                    "The interface pins are separated from the center by uncharted terrain or buildings. Load connecting chunks or move the pins."
+                )
+            continue
+        yield _Window(u, v, box, out, inlets, target)
+
+
+def _shift_reason(terrain, requested, width, height, clearance, snap):
+    """Explain the obstruction in the original window including its service margin."""
+    x, y = requested[0] - width // 2, requested[1] - height // 2
+    left, top = x - max(3, clearance), y - 1
+    right = x + width + (0 if snap and not clearance else 4)
+    bottom = y + height + 4
+    if any(
+        x0 - 1 < right and x1 + 1 > left and y0 - 1 < bottom and y1 + 1 > top
+        for x0, y0, x1, y1 in terrain["cliffs"]
+    ):
+        return "cliffs"
+    if any(left <= i < right and top <= j < bottom for i, j in terrain["water"]):
+        return "water"
+    if any(left - 8 <= i < right + 8 and top - 8 <= j < bottom + 8 for i, j in terrain["nests"]):
+        return "enemy structures"
+    if any(
+        i < right and i + w > left and j < bottom and j + h > top
+        for i, j, w, h, *_ in terrain.get("buildings", ())
+    ):
+        return "existing buildings"
+    return "the site boundary or reserved connections"
+
+
+def _check_supply(f, sources, templates, modes, oil, progress, advance):
+    """Explain shortages before searching every possible production window."""
+    demand = Counter()
+    for b in sources:
+        demand[b.key] += float(b.rate) * 1.18
+    shortages = []
+    details = []
+    for key, required in demand.items():
+        available = max(
+            sum(
+                p["capacity" if mode == "big" else mode + "Capacity"]
+                for p in templates
+                if p["key"] == key
+            )
+            for mode in modes
+        )
+        if available + 1e-8 < required:
+            taken = len(f.claims.get(key, ()))
+            details.append(dict(key=key, required=required, available=available, occupied=taken))
+            note = f" Existing drills use {taken:,} tiles." if taken else ""
+            shortages.append(
+                f"Free {key} tracks supply {available:,.0f} of {required:,.0f}/min.{note}"
+            )
+    if oil and oil["capacity"] + 1e-8 < oil["required"]:
+        taken = len(f.claims.get("crude-oil", ()))
+        details.append(
+            dict(
+                key="crude-oil", required=oil["required"], available=oil["capacity"], occupied=taken
+            )
+        )
+        note = f" Existing pumpjacks use {taken:,} wells." if taken else ""
+        shortages.append(
+            f"Free crude-oil wells supply {oil['capacity']:,.0f} of {oil['required']:,.0f}/min."
+            + note
+        )
+    if details and progress:
+        progress("shortages", details)
+    # Discovery is a useful preview even if this map has too little free ore.
+    # Only require sufficient capacity when assigning the actual collectors.
+    if advance:
+        advance("pins", "Assigning interface pins and matching collectors to demand")
+    if shortages:
+        raise ValueError(
+            " ".join(shortages)
+            + " Rates include 18% reserve. Load more chunks in Map or supply the missing "
+            "resources as inputs in Planning."
+        )
+
+
+def extract(f, banks, west, bottom, width, height, clearance, settings, progress, advance, minimum):
+    """Reserve a production window, optimize drill templates, and emit the needed subset."""
+    survey = f.survey
+    fixed = settings["pins"]
+    inputs = settings.get("inputPins", {})
+    _validate_pins(f, fixed, inputs)
+    snap = settings.get("snap", False)
+    if snap and len(f.outlets) - len(fixed) > height:
+        raise ValueError("Increase floorplan height to fit all outputs along the east edge")
+    # Check a requested window before publishing the first preview. Reuse its
+    # terminals after discovery so the preview and final pin pass agree.
+    sites = _sites(f, banks, west, bottom, width, height, clearance, settings)
+    requested = settings["center"]
+    resolved = None
+    shift = {}
+    if requested is not None:
+        site = next(sites, None)
+        if site is None:
+            raise ValueError("No clear input edge fits the window. Increase the floorplan height.")
+        sites = (site,)
+        resolved = site.center
+        if requested != resolved:
+            shift = dict(
+                requestedCenter=list(requested),
+                shiftReason=_shift_reason(f.terrain, requested, width, height, clearance, snap),
+            )
+    if advance and progress:
+        x, y = resolved or (west + width // 2, bottom - (height - 1) // 2)
+        left, top = x - width // 2, y - height // 2
+        interface = None
+        if snap:
+            interface = (
+                site.interface(width, height, clearance, inputs)
+                if resolved
+                else dict(x=left - clearance, y=top, width=width + clearance, height=height)
+            )
+        progress(
+            "window",
+            dict(
+                bounds=dict(x=left, y=top, width=width, height=height),
+                interfaceBounds=interface,
+                width=width,
+                height=height,
+                density=settings["density"],
+                center=[x, y],
+                wet=bool(clearance),
+                pinnedCenter=requested is not None,
+                productionTiles=minimum,
+                **shift,
+            ),
+        )
+    if advance:
+        advance("discovery", "Discovering drill tracks and pumpjack sites on the map")
+    sources = [b for b in banks.values() if b.key in RAW]
+    names = tuple(name for name in TYPES.values() if available(f, name))
+    mode = settings["drill"]
+    if sources and (not names or mode in TYPES and TYPES[mode] not in names):
+        raise ValueError("Unlock a compatible mining drill or change the floorplan drill selection")
+    prices = _prices(f.tech)
+    blocked = np.diff(np.diff(survey.land, axis=0), axis=1).astype(bool)
+    templates, owners = _peak_rows(
+        survey,
+        blocked,
+        resolved or (0, 0),
+        prices,
+        progress,
+        names=names,
+        speed=speed_module(f),
+    )
+    profiles, frontiers = _profiles(
+        f, sources, names if mode not in TYPES else (TYPES[mode],), prices
+    )
+    oil = None
+    if "crude-oil" in f.raw:
+        from .fluids import discover_oil
+
+        oil = discover_oil(f)
+        if progress:
+            progress("oil", oil)
+    # A mixed optimum may split runs where a particular demand needs a
+    # single long feed. Try the single-type layouts if no mixed subset fits.
+    modes = [mode] if mode in TYPES else [MIXED] + [k for k, n in TYPES.items() if n in names]
+    _check_supply(f, sources, templates, modes, oil, progress, advance)
+    for site in sites:
+        box, out, inlets, target = site.box, site.outlets, site.inlets, site.center
         approaches = tuple(_pin_rects(f.tech, out, inlets))
         options = []
         for design in modes:
@@ -809,6 +1002,7 @@ def extract(f, banks, west, bottom, width, height, wet, settings, progress=None)
                 target,
                 prices,
                 settings["objective"],
+                coverage=f.coverage,
             )
             if solution is not None:
                 chosen, bounded, score = solution
@@ -821,7 +1015,13 @@ def extract(f, banks, west, bottom, width, height, wet, settings, progress=None)
     else:
         raise ValueError(
             "No disjoint drill tracks can supply every belt within these floorplan constraints"
+            + (
+                ". Load any missing chunks between deposits and the factory."
+                if f.coverage.partial
+                else ""
+            )
         )
+    u, v = site.west, site.bottom
     f.outlets = out
     f.inlets = inlets
     f.origin = u, v
@@ -836,6 +1036,7 @@ def extract(f, banks, west, bottom, width, height, wet, settings, progress=None)
         alternatives={k: round(sum(c[-1] for c in rows), 2) for _, k, rows, _ in options},
         origin=[u, v],
         center=list(target),
+        **shift,
         bounds=dict(x=u, y=v - height + 1, width=width, height=height),
         fixedHeight=settings["height"] is not None,
         pins={k: list(p) for k, p in out.items()},
@@ -846,7 +1047,15 @@ def extract(f, banks, west, bottom, width, height, wet, settings, progress=None)
         capacityScope=_scope(settings["objective"]),
         provisional=True,
         fullPatches=templates,
+        pinnedCenter=settings.get("center") is not None,
+        snap=snap,
+        fixedOutputs=list(fixed),
+        fixedInputs=list(inputs),
+        wet=bool(clearance),
+        oil=oil,
     )
+    if snap:
+        f.extraction["interfaceBounds"] = site.interface(width, height, clearance, inputs)
     pins = _emit_collectors(f, banks, sources, chosen, templates, prices)
     f.mine_pins = pins
     if progress:
@@ -935,7 +1144,7 @@ def _keepouts(f, banks, sites):
     from .mosaic import bank_width, bounds
 
     r = f.terrain["radius"]
-    mask = np.zeros((2 * r, 2 * r), dtype=bool)
+    mask = f.coverage.mask()
 
     def block(left, top, right, bottom):
         mask[max(0, top + r) : max(0, bottom + r), max(0, left + r) : max(0, right + r)] = True
@@ -947,7 +1156,6 @@ def _keepouts(f, banks, sites):
         block(*rect)
     west, bottom = f.origin
     top = bottom
-    wet = False
     for key, s in sites.items():
         bank = banks[key]
         lo, hi = bounds(bank)
@@ -955,13 +1163,12 @@ def _keepouts(f, banks, sites):
         top = min(y, top)
         extra = 3 if bank.pair else 0
         block(s.left - extra - 2, y, s.left + bank_width(bank) + extra + 2, y + hi - lo + 1)
-        wet |= f.fluid(bank.key)
-    if wet or f.external_refinery:
+    if clearance := header_clearance(f):
         end = bottom + (32 if f.external_refinery else 5)
-        block(west - 13, top, west, end)
+        block(west - clearance, top, west, end)
         if f.external_refinery:
             block(west, bottom + 1, west + f.window_width, end)
-        else:
+        elif "advanced-oil-processing" in f.cycles:
             block(west, top, west + 35, top + 27)
     return mask
 
@@ -1037,6 +1244,7 @@ def bind_mines(f, banks, sites):
             report["objective"],
             obstacles=(occupied, r),
             travel=travel,
+            coverage=f.coverage,
         )
         if solution:
             chosen, _, score = solution
@@ -1111,7 +1319,7 @@ def analyze_patches(tech, terrain, *, resources=RAW, target=(0, 0), progress=Non
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("terrain", type=Path, help="Nauvis terrain.json survey")
+    parser.add_argument("terrain", type=Path, help="Nauvis terrain.json map")
     parser.add_argument(
         "--library", type=Path, default=Path("build/technology/space-age/library.json")
     )
@@ -1129,7 +1337,7 @@ def main():
     )
     args = parser.parse_args()
     if args.output.resolve() in (args.terrain.resolve(), args.library.resolve()):
-        parser.error("Choose an output file distinct from the survey and technology files")
+        parser.error("Choose an output file distinct from the map and technology files")
     report = analyze_patches(
         Technology.load(args.library),
         json.loads(args.terrain.read_text()),

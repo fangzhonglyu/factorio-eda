@@ -14,20 +14,21 @@ def _bin(x, y, pitch):
     return x // pitch * pitch, y // pitch * pitch
 
 
-def _capacity(nets, pitch, blocked, buried, reach):
+def _capacity(nets, pitch, blocked, buried, reach, coverage=None):
     """Budget open surface slots and bridgeable obstacles on each tunnel axis."""
     pins = [p for n in nets for p in (n.start, n.end)]
     xs, ys, _ = zip(*pins, strict=True)
     x0, y0 = _bin(min(xs) - 42 - reach, min(ys) - 42 - reach, pitch)
     x1, y1 = _bin(max(xs) + 42 + reach, max(ys) + 42 + reach, pitch)
     shape = (y1 - y0 + pitch, x1 - x0 + pitch)
-    surface = np.ones(shape, dtype=bool)
+    usable = coverage.window(x0, y0, shape[1], shape[0]) if coverage else np.ones(shape, dtype=bool)
+    surface = usable.copy()
     for x, y in blocked:
         if x0 <= x < x1 + pitch and y0 <= y < y1 + pitch:
             surface[y - y0, x - x0] = False
     capacity = surface.astype(np.uint8)
     for axis in (0, 1):
-        free = np.ones(shape, dtype=bool)
+        free = usable.copy()
         for x, y, d in buried:
             if d == axis and x0 <= x < x1 + pitch and y0 <= y < y1 + pitch:
                 free[y - y0, x - x0] = False
@@ -108,9 +109,21 @@ def _metrics(load, capacity, contention, pitch):
     )
 
 
+def hotspots(estimate, limit=12):
+    """Return the most contested tracks as weighted keep-clear regions for placement."""
+    regions = []
+    for x, y, demand, capacity, conflicts in estimate["tiles"]:
+        if conflicts or demand > capacity:
+            weight = min(6.0, conflicts**0.5 + 2 * max(0, demand - capacity))
+            regions.append((x, y, estimate["pitch"], weight))
+    return sorted(regions, key=lambda r: -r[3])[:limit]
+
+
 def forecast(f, nets, pitch, blocked, buried, reach, guard):
     """A bounded first pass uses the same pins, tunnels and direction rules as routing."""
-    capacity = _capacity(nets, pitch, blocked, buried, reach) if nets else {}
+    capacity = (
+        _capacity(nets, pitch, blocked, buried, reach, getattr(f, "coverage", None)) if nets else {}
+    )
     shadow = copy(f)
     shadow.blocked = f.blocked | guard
     try:

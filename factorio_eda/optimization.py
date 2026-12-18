@@ -7,11 +7,13 @@ from math import ceil
 
 
 def ingredients(tech, bill):
-    """Expand conventional same-name recipes at nominal yields, without bonuses."""
+    """Expand conventional recipes at nominal yields, using ore for molten metals."""
 
     @cache
     def unit(name):
         recipe = tech.recipes.get(name)
+        if name in ("molten-iron", "molten-copper"):
+            recipe = tech.recipes.get(name.removeprefix("molten-") + "-ore-melting", recipe)
         if not recipe or len(recipe["results"]) != 1 or recipe["results"][0]["name"] != name:
             return {name: Fraction(1)}
         result = Counter()
@@ -43,6 +45,9 @@ def module_bill(entities):
     """Count actual installed modules, including mixed speed tiers in a machine."""
     result = Counter()
     for e in entities:
+        if "loadout" in e:
+            result.update(e["loadout"])
+            continue
         if e.get("speeds"):
             result.update(e["speeds"])
         elif e.get("modules"):

@@ -6,7 +6,7 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
     echo 'The headless bootstrap supports Linux x86-64. Supply a prototype dump instead.' >&2
     exit 1
 fi
-version=2.0.77
+version=2.1.25
 dest=.tools/factorio
 mkdir -p .tools
 if [[ ! -e $dest ]]; then

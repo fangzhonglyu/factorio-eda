@@ -4,12 +4,14 @@ import json
 from dataclasses import asdict
 from fractions import Fraction
 from pathlib import Path
+from shutil import copyfile
 
 from ..blueprint import blueprint, encode
 from ..database import Analysis
 from ..technology import engine
 from ..technology.library import Technology
 from ..technology.quality import tiers
+from .live import benchmark
 
 MOD = "factory-eda-test"
 
@@ -153,7 +155,16 @@ def simulate(
     return summary
 
 
-def run_fixture(tech: Technology, root: Path, script: Path, data: dict, ticks: int) -> dict:
+def run_fixture(
+    tech: Technology,
+    root: Path,
+    script: Path,
+    data: dict,
+    ticks: int,
+    *,
+    world=None,
+    on_sample=None,
+) -> dict:
     """Run a local test script with a JSON case and return its measurements."""
     with engine.isolated(root, tech.profile, extra_mod=MOD) as game:
         if game.version != tech.version:
@@ -169,7 +180,7 @@ def run_fixture(tech: Technology, root: Path, script: Path, data: dict, ticks: i
                     "version": "0.1.0",
                     "title": "Factory test fixture",
                     "author": "Factorio EDA",
-                    "factorio_version": "2.0",
+                    "factorio_version": game.version.rsplit(".", 1)[0],
                     "dependencies": list(engine.PROFILES[tech.profile]),
                 }
             )
@@ -181,8 +192,13 @@ def run_fixture(tech: Technology, root: Path, script: Path, data: dict, ticks: i
         if data.get("peaceful"):
             (game.path / "peaceful.json").write_text(json.dumps({"peaceful_mode": True}))
             settings = ["--map-gen-settings", "peaceful.json"]
-        game.run("--create", "fixture.zip", "--map-gen-seed", "1", *settings)
-        log = game.run("--benchmark", "fixture.zip", "--benchmark-ticks", str(ticks))
+        if world is None:
+            game.run(
+                "--create", "fixture.zip", "--map-gen-seed", str(data.get("map_seed", 1)), *settings
+            )
+        else:
+            copyfile(world, game.path / "fixture.zip")
+        log = benchmark(game, "fixture.zip", ticks, on_sample)
         report = game.path / "script-output/measurements.json"
         if not report.is_file():
             raise RuntimeError(f"Missing headless measurements.\n{log[-2000:]}")

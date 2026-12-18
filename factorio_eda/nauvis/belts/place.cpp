@@ -14,11 +14,14 @@
 using namespace std;
 struct Bank { int w,lo,hi,wet,extra; };
 struct Edge { int u,v,src,dst,weight; };
+struct Hotspot { int x,y,pitch; double weight; };
 struct Site { int x,y,flip; };
 struct Shelf { vector<int> ids; int bias=0; };
 struct State { vector<Shelf> shelves; vector<int> flip; };
 struct Layout {
     int west,width,bottom,hpad,vpad,inset; double balance;
+    int height,refinery,external,dx=0,dy=0;
+    vector<Hotspot> hotspots;
     vector<Bank> bank;
     vector<Edge> edges;
     vector<Site> pose;
@@ -58,6 +61,42 @@ struct Layout {
             floor-=h+vpad;
         }
         cost+=16*(bottom-floor);
+        if(height || !hotspots.empty()){
+            // The window is often much larger than the packed shelves.
+            // Center the entire production envelope before pricing the
+            // connections to fixed mines, macros and interface pins.
+            int left=refinery?west:west+width, right=west+refinery;
+            int top=bottom+1, south=external?bottom+31:floor;
+            for(int i=0;i<n;i++){
+                const auto& b=bank[i];
+                const auto& p=pose[i];
+                int y=p.y+(p.flip==1?b.lo:-b.hi);
+                left=min(left,p.x-b.extra/2);
+                right=max(right,p.x+b.w+b.extra/2);
+                top=min(top,y);
+                south=max(south,y+b.hi-b.lo);
+            }
+            if(height){
+                dx=west+width/2-left-(right-left)/2;
+                dy=bottom+31*external-(height-1)/2-top-(south-top+1)/2;
+                // Never shift an oversized stack past the surveyed south edge.
+                dy=min(dy,bottom+31*external-south);
+                cost+=150*max(0,south-top+1-height);
+            }
+            for(int i=0;i<n;i++){
+                const auto& b=bank[i];
+                auto& p=pose[i];
+                p.x+=dx; p.y+=dy;
+                int y=p.y+(p.flip==1?b.lo:-b.hi);
+                // Preserve open routing tracks where the first pass saw
+                // competing paths. Include one terminal column on each side.
+                for(const auto& h:hotspots){
+                    int w=min(p.x+b.w+1,h.x+h.pitch)-max(p.x-1,h.x);
+                    int a=min(y+b.hi-b.lo+1,h.y+h.pitch)-max(y,h.y);
+                    if(w>0 && a>0)cost+=w*a*h.weight;
+                }
+            }
+        }
         // Try both actual output ends against each destination's legal
         // input pins. A north/south feeder coming off a mineral patch has
         // fixed x. Wet plants always face the routing fabric to their east.
@@ -93,9 +132,12 @@ struct Layout {
 };
 int main(int argc, char** argv){
     const bool trace=argc==2 && string(argv[1])=="--trace";
-    int n,anchors,edges,seed,iterations;
+    int n,anchors,edges,seed,iterations,hotspots;
     Layout l;
     if(!(cin>>n>>anchors>>edges>>l.west>>l.width>>l.bottom>>l.hpad>>l.vpad>>l.inset>>l.balance>>seed>>iterations))return 1;
+    if(!(cin>>l.height>>l.refinery>>l.external>>hotspots))return 1;
+    l.hotspots.resize(hotspots);
+    for(auto& h:l.hotspots)cin>>h.x>>h.y>>h.pitch>>h.weight;
     l.bank.resize(n);l.pose.resize(n+anchors);l.side.resize(n);
     l.edges.resize(edges);
     for(auto& b:l.bank)cin>>b.w>>b.lo>>b.hi>>b.wet>>b.extra;
@@ -125,6 +167,7 @@ int main(int argc, char** argv){
     }
     double current=l.evaluate(state),best=current;
     auto result=l.pose;
+    int dx=l.dx,dy=l.dy;
     // Prefix optional incumbent updates, leaving the final site records unchanged.
     const auto record=[&](int step) {
         if(!trace)return;
@@ -176,12 +219,13 @@ int main(int argc, char** argv){
         if(c<current || rng() < exp((current-c)/temp)*rng.max()){
             accepted++;
             current=c;
-            if(c<best){best=c;result=l.pose;record(it+1);}
+            if(c<best){best=c;result=l.pose;dx=l.dx;dy=l.dy;record(it+1);}
         }else if(op<31)swap(sa.ids[i],sb.ids[j]);
         else if(op<62){sb.ids.erase(sb.ids.begin()+j);sa.ids.insert(sa.ids.begin()+i,k);}
         else if(op<73)swap(sa,sb);
         else if(op<89)state.flip[k]*=-1;
         else sa.bias=saved;
     }
+    if(l.height)cout<<"! "<<dx<<" "<<dy<<"\n";
     for(int i=0;i<n;i++)cout<<result[i].x<<" "<<result[i].y<<" "<<result[i].flip<<"\n";
 }

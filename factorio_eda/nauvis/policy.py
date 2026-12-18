@@ -4,12 +4,13 @@ from collections import Counter, defaultdict
 from copy import copy
 from fractions import Fraction
 
+from .. import equipment
+from ..equipment import ASSEMBLERS, PRODUCTIVITY, SPEED
 from ..optimization import module_bill
 
-DEFAULT_POLICY = dict(assembler=3, beacons="shared", speed=3, productivity=3, locked=[])
-SPEED = ("speed-module", "speed-module-2", "speed-module-3")
-PRODUCTIVITY = ("productivity-module", "productivity-module-2", "productivity-module-3")
-ASSEMBLERS = tuple(f"assembling-machine-{n}" for n in range(1, 4))
+DEFAULT_POLICY = dict(
+    assembler=3, beacons="shared", speed=3, productivity=3, locked=[], overrides={}, template=None
+)
 
 
 def normalize(settings):
@@ -28,6 +29,7 @@ def normalize(settings):
     if not isinstance(locked, list) or any(not isinstance(k, str) for k in locked):
         raise ValueError("Expected a list of locked technology names")
     result["locked"] = sorted(set(locked))
+    result.update(equipment.normalize_equipment(settings))
     return {key: result[key] for key in DEFAULT_POLICY}
 
 
@@ -54,6 +56,7 @@ def catalog(tech):
             include(name)
     return dict(
         defaults=normalize(None),
+        equipment=equipment.catalog(tech),
         technologies=[
             dict(name=name, unlocks=_unlocks(t), prerequisites=t.get("prerequisites", []))
             for name, t in sorted(tech.research.items())
@@ -138,28 +141,23 @@ def beacon_mode(f):
 
 def _select(f):
     machines = {}
+    f.loadouts = {}
     for recipe, previous in f.types.items():
         _require(f, recipe)
-        if previous not in ASSEMBLERS:
-            _require(f, previous)
-            machines[recipe] = previous
-            continue
-        valid = f.tech.machines_for(recipe, "nauvis")
-        candidates = [k for k in ASSEMBLERS[: f.policy["assembler"]] if k in valid]
-        if not candidates:
-            raise ValueError(f"{recipe} requires a higher assembler tier with compatible ports")
-        for machine in reversed(candidates):
-            if available(f, machine):
-                machines[recipe] = machine
-                break
-        else:
-            _require(f, candidates[0])
+        machine, loadout = equipment.select(
+            f.tech, recipe, previous, "nauvis", f.policy, lambda k: available(f, k)
+        )
+        _require(f, machine)
+        machines[recipe] = machine
+        if loadout is not None:
+            f.loadouts[recipe] = loadout
     return machines
 
 
 def _canvas(f):
     preview = copy(f)
     preview.entities = []
+    preview.coverage = None
     preview.blocked, preview.occupied, preview.sockets = set(), set(), set()
     preview.passages = []
     return preview
@@ -242,6 +240,8 @@ def synthesize(f, settings, send=None):
             recipe=key,
             building=machine,
             count=count,
+            loadout=f.loadouts.get(key),
+            custom=key in f.policy["overrides"],
             modules=dict(load),
             beacons=beacons,
             rate=outputs.get(key, float(f.cycles[key])),
@@ -274,7 +274,11 @@ def validate_macros(f, report, buildings, modules):
         )
     if buildings["beacon"] and beacon_mode(f) == "off":
         raise ValueError("The selected macro requires beacons")
-    allowed_modules = {*speed_options(f), *PRODUCTIVITY[: f.policy["productivity"]]}
+    allowed_modules = {
+        *speed_options(f),
+        *PRODUCTIVITY[: f.policy["productivity"]],
+        *equipment.EFFICIENCY,
+    }
     if set(modules) - allowed_modules:
         raise ValueError(
             "The selected macro exceeds the module tier limit. Rebuild it or raise the limit."

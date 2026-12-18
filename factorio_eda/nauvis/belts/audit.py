@@ -44,13 +44,22 @@ def check_export(plan, blueprint):
             position["y"],
             e.get("direction", 0),
             e.get("underground", e.get("type")),
+            e.get("input_priority"),
+            e.get("output_priority"),
         )
 
     if Counter(map(key, plan["entities"])) != Counter(map(key, entities)):
-        raise ValueError("Exported entity position, direction or type changed")
-    if sum("quota" in e for e in plan["entities"]) != sum(
-        e.get("control_behavior", {}).get("circuit_enabled", False) for e in entities
-    ):
+        raise ValueError("Exported entity position, direction, type or splitter priority changed")
+    # A quota synthesizes its own control. Explicit belt readers and
+    # inserter conditions must survive serialization field for field.
+    controls = {key(e): e["control_behavior"] for e in plan["entities"] if "control_behavior" in e}
+    for e in entities:
+        if key(e) in controls and e.get("control_behavior") != controls[key(e)]:
+            raise ValueError("Changed circuit control in export")
+    if sum(
+        "quota" in e or e.get("control_behavior", {}).get("circuit_enabled", False)
+        for e in plan["entities"]
+    ) != sum(e.get("control_behavior", {}).get("circuit_enabled", False) for e in entities):
         raise ValueError("Missing belt control in export")
     expected = {
         (e["x"], e["y"]): module_bill([e])
@@ -155,6 +164,44 @@ def oil_connectivity(tech, entities, *, production=None, required=0):
         raise ValueError("An oil well cannot reach all refinery inlets")
 
 
+def pipe_graph(f, pipes):
+    """Surface adjacency and matched buried pairs, before adding directed pumps."""
+    reach = f.tech.entities["pipe-to-ground"]["fluid_box"]["pipe_connections"][1][
+        "max_underground_distance"
+    ]
+    graph = nx.Graph()
+    graph.add_nodes_from(pipes)
+    for (x, y), (fluid, face) in pipes.items():
+        for d, (dx, dy) in enumerate(DIRECTIONS):
+            if face is not None and d != face:
+                continue
+            p = x + dx, y + dy
+            if p in pipes and pipes[p][1] in (None, (d + 2) % 4):
+                if pipes[p][0] != fluid:
+                    raise ValueError(f"{fluid} touches {pipes[p][0]} at {(x, y)}")
+                graph.add_edge((x, y), p)
+        if face is not None:
+            dx, dy = DIRECTIONS[face]
+            for offset in range(1, reach + 1):
+                end = x - offset * dx, y - offset * dy
+                if getattr(f, "coverage", None):
+                    f.coverage.require("Underground pipe", *end)
+                if end in pipes and pipes[end][1] == (face + 2) % 4:
+                    if pipes[end][0] != fluid:
+                        raise ValueError(
+                            f"Underground {fluid} connects to {pipes[end][0]} at {end}"
+                        )
+                    graph.add_edge((x, y), end)
+                    break
+            else:
+                raise ValueError(f"Unpaired underground {fluid} at {(x, y)}")
+    for component in nx.connected_components(graph):
+        xs, ys = zip(*component, strict=True)
+        if max(max(xs) - min(xs), max(ys) - min(ys)) >= 320:
+            raise ValueError(f"{pipes[next(iter(component))][0]} exceeds the pipeline extent")
+    return graph
+
+
 def verify_fluids(f):
     """Check the physical pipe ports, tunnel pairing and pump direction after burial."""
     from .fluids import _ports
@@ -190,42 +237,12 @@ def verify_fluids(f):
             outputs = {
                 p["name"] for p in f.tech.recipes[e["recipe"]]["results"] if p["type"] == "fluid"
             }
-            for material, u, v, _ in _ports(f, e["recipe"]):
+            for material, u, v, _ in _ports(f, e["recipe"], e["name"]):
                 if material in outputs:
                     sources[material].add((x - u, y - v) if d == 2 else (x + u, y + v))
     if not pipes:
         return
-    reach = f.tech.entities["pipe-to-ground"]["fluid_box"]["pipe_connections"][1][
-        "max_underground_distance"
-    ]
-    graph = nx.Graph()
-    graph.add_nodes_from(pipes)
-    for (x, y), (fluid, face) in pipes.items():
-        for d, (dx, dy) in enumerate(DIRECTIONS):
-            if face is not None and d != face:
-                continue
-            p = x + dx, y + dy
-            if p in pipes and pipes[p][1] in (None, (d + 2) % 4):
-                if pipes[p][0] != fluid:
-                    raise ValueError(f"{fluid} touches {pipes[p][0]} at {(x, y)}")
-                graph.add_edge((x, y), p)
-        if face is not None:
-            dx, dy = DIRECTIONS[face]
-            for offset in range(1, reach + 1):
-                end = x - offset * dx, y - offset * dy
-                if end in pipes and pipes[end][1] == (face + 2) % 4:
-                    if pipes[end][0] != fluid:
-                        raise ValueError(
-                            f"Underground {fluid} connects to {pipes[end][0]} at {end}"
-                        )
-                    graph.add_edge((x, y), end)
-                    break
-            else:
-                raise ValueError(f"Unpaired underground {fluid} at {(x, y)}")
-    for component in nx.connected_components(graph):
-        xs, ys = zip(*component, strict=True)
-        if max(max(xs) - min(xs), max(ys) - min(ys)) >= 320:
-            raise ValueError(f"{pipes[next(iter(component))][0]} exceeds the pipeline extent")
+    graph = pipe_graph(f, pipes)
     flow = graph.to_directed()
     for fluid, a, b in pumps:
         if any(p not in pipes or pipes[p][0] != fluid for p in (a, b)):
@@ -243,12 +260,19 @@ def verify_fluids(f):
             ):
                 continue
             sign = -1 if e["direction"] == 8 else 1
-            for material, dx, dy, _ in _ports(f, recipe):
+            for material, dx, dy, _ in _ports(f, recipe, e["name"]):
                 if material != key:
                     continue
                 dest = (floor(e["x"]) + sign * dx, floor(e["y"]) + sign * dy)
                 if dest not in flow or not nx.has_path(flow, point, dest):
                     raise ValueError(f"Missing {key} connection to {recipe} at {dest}")
+    for m in getattr(f, "macros", []):
+        for key, point in m["inlets"].items():
+            if key in f.tech.fluids and not any(
+                p in flow and tuple(point) in flow and nx.has_path(flow, p, tuple(point))
+                for p in sources[key]
+            ):
+                raise ValueError(f"Missing {key} connection to fixed module at {point}")
     for key in f.fluid_outputs:
         dest = terminals.get(key)
         if dest != f.outlets[key] or not any(
@@ -257,15 +281,20 @@ def verify_fluids(f):
             raise ValueError(f"No pipe route from {key} production to {f.outlets[key]}")
 
 
-def trace(f):
-    if hasattr(f, "discovery"):
+def trace(f, *, unused=None):
+    """Trace material reachability, optionally collecting idle cell belts before pipe burial."""
+    if unused is None and hasattr(f, "discovery"):
         oil_connectivity(
             f.tech,
             f.entities,
             production=f.discovery,
             required=1.18 * float(f.raw.get("crude-oil", 0)),
         )
-        if f.fluid_outputs or any(k in f.tech.fluids for k in f.inlets):
+        if (
+            f.fluid_outputs
+            or any(k in f.tech.fluids for k in f.inlets)
+            or any(e.get("macro_inlet") and e.get("fluid") for e in f.entities)
+        ):
             verify_fluids(f)
     cells = {}
     belts = {}
@@ -282,6 +311,10 @@ def trace(f):
             graph.add_node(i)
             if e.get("inlet"):
                 emitters[e["item"]].append(i)
+            # Idle outputs stop at their original terminals, including in a
+            # nested module. They are never added to factory deliveries.
+            if e.get("macro") and e.get("idle_outlet"):
+                pickups[e["item"]].append(i)
         if name.endswith("-inserter"):
             arms.append(e)
         if "recipe" in e:
@@ -307,6 +340,8 @@ def trace(f):
             continue
         if e.get("underground") == "input":
             for length in range(1, f.tech.entities[UG]["max_distance"] + 1):
+                if getattr(f, "coverage", None):
+                    f.coverage.require("Underground belt", x + dx * length, y + dy * length)
                 j = cells.get((x + dx * length, y + dy * length))
                 if (
                     j in belts
@@ -338,6 +373,11 @@ def trace(f):
                 emitters[item].append(dst)
             else:
                 raise ValueError(f"Unconnected drop at {(x, y)}")
+        elif src is not None and f.entities[src]["name"] == "cargo-landing-pad" and dst in belts:
+            filters = e.get("filters", [])
+            if not e.get("use_filters") or len(filters) != 1 or e.get("filter_mode") == "blacklist":
+                raise ValueError(f"Unfiltered cargo landing pad at {(x, y)}")
+            emitters[filters[0]["name"]].append(dst)
         elif dst in machines and src in belts:
             m = belts[src]["item"]
             for item in m if isinstance(m, list) else [m]:
@@ -380,6 +420,18 @@ def trace(f):
     for k, starts in emitters.items():
         if any(k not in destinations[i] for i in starts):
             raise ValueError(f"Stranded producer of {k}")
+    if unused is not None:
+        # This pass runs before branch meters, probes and copper wire IDs are assigned.
+        # Keep routed walks intact, along with every public contact and fixed macro.
+        routed = {p[:2] for _, path in f.connections for p in path}
+        for i, e in belts.items():
+            if (
+                e["name"] == BELT
+                and (not material[i] or not destinations[i])
+                and not (e.get("macro") or e.get("inlet") or e.get("counter"))
+                and (floor(e["x"]), floor(e["y"])) not in routed
+            ):
+                unused.add(i)
     return dict(
         direct_inserters=dict(direct),
         belt_entities=len(belts),

@@ -21,6 +21,6 @@ if [[ ! -s ".tools/demo-art/$base/entity/roboport/roboport-base.png" ||
         patterns+=("$base/entity/$folder/*")
     done
     curl --fail --silent --show-error --location \
-        https://factorio.com/get-download/2.0.77/demo/linux64 |
+        https://factorio.com/get-download/2.1.25/demo/linux64 |
         tar -xJf - --no-same-owner -C .tools/demo-art --wildcards "${patterns[@]}"
 fi

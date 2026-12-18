@@ -79,20 +79,23 @@ def _join(f, key, goal, sources, forbidden, underground, reach):
             return
         x, y = p
         for d, (dx, dy) in enumerate(STEPS):
+            # Never step back onto the mouth we just crossed.
+            if previous[p] and previous[p][1] == (d + 2) % 4:
+                continue
             a, b = x + dx, y + dy
             if not free(a, b):
                 continue
             if (a, b) not in forbidden:
                 offer((a, b), cost + 10, (p, d, 1))
             # Both underground mouths face away from their buried interval.
-            if (a, b, d % 2) in underground:
+            if (a, b) == goal or (a, b, d % 2) in underground:
                 continue
             for span in range(1, reach + 1):
                 u, v = a + dx * span, b + dy * span
                 if (u, v, d % 2) in underground:
                     break
                 q = u + dx, v + dy
-                if free(u, v) and free(*q) and q not in forbidden:
+                if (u, v) != goal and free(u, v) and free(*q) and q not in forbidden:
                     offer(q, cost + 10 * (span + 2) + 16, (p, d, span + 2))
     raise ValueError(f"No directed pipe connection to the {key} outlet at {(tx + 3, ty)}")
 

@@ -66,7 +66,23 @@ class _Grid:
         self.height = max(p[1] for p in pins) - self.top + margin + 2
         self.size = self.width * self.height
         self.step = (-self.width, 1, self.width, -1)
-        self.hard = bytearray(self.size * 3)
+        coverage = getattr(f, "coverage", None)
+        if coverage:
+            for net in nets:
+                a, b = net.start[:2], net.end[:2]
+                coverage.require(f"The {net.item} belt start", *a)
+                coverage.require(f"The {net.item} belt end", *b)
+                if not coverage.connected(a, b):
+                    raise ValueError(
+                        f"No directed path for {net.item} from {a} to {b}. "
+                        "Load connecting chunks or move the pins."
+                    )
+            # Unknown terrain and existing structures exclude all three
+            # layers, including both underground directions.
+            usable = coverage.window(self.left, self.top, self.width, self.height)
+            self.hard = bytearray((~usable).tobytes()) * 3
+        else:
+            self.hard = bytearray(self.size * 3)
         self.usage = [0] * (self.size * 3)
         self.history = [0] * (self.size * 3)
         belts, incoming, buried = _existing(f, self.reach)
@@ -347,6 +363,10 @@ def _swap_pins(grid, f, nets, i, paths, paths_used, margin, observer):
         if j == i or peer.item != failed.item or f.branches[peer][0] != src:
             continue
         _, other, socket = f.branches[peer]
+        # The overflow lane is physically selected on the splitter. Swapping
+        # it with an internal branch would give public exports first claim.
+        if "sink" in (dst, other) and getattr(f, "links", {}).get(src, {}).get("overflow"):
+            continue
         a = replace(failed, start=peer.start)
         b = replace(peer, start=failed.start)
         first = grid.find(a, 18, margin, budget=[8000])

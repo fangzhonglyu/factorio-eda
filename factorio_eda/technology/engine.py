@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 PROFILES = {
     "base": ("base",),
-    "space-age": ("base", "elevated-rails", "quality", "space-age"),
+    "space-age": ("base", "elevated-rails", "recycler", "quality", "space-age"),
 }
 DEFAULT_ENGINE = Path(".tools/factorio")
 
@@ -38,12 +38,16 @@ class Engine:
 def engine_paths(root: Path) -> tuple[Path, Path]:
     """Resolve a headless installation or a read-only macOS app bundle."""
     root = root.expanduser().resolve()
-    if sys.platform == "darwin" and root == DEFAULT_ENGINE.resolve() and not root.exists():
+    # A workspace may still contain a Linux launcher from an older checkout.
+    # Prefer the installed Mac game, unless the caller supplied a different root.
+    if sys.platform == "darwin" and root == DEFAULT_ENGINE.resolve():
         steam = Path.home() / "Library/Application Support/Steam/steamapps/common/Factorio"
-        for parent in (Path("/Applications"), Path.home() / "Applications", steam):
+        for parent in (steam, Path("/Applications"), Path.home() / "Applications"):
             for name in ("factorio.app", "Factorio.app"):
                 if (parent / name).is_dir():
-                    return engine_paths(parent / name)
+                    binary, data = engine_paths(parent / name)
+                    if binary.is_file() and (data / "base/info.json").is_file():
+                        return binary, data
     if root.is_file():
         binary = root
         root = root.parent.parent

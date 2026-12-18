@@ -12,3 +12,6 @@ build/
 /.codex/
 .env
 .env.local
+
+# Private copies of imported game state
+/.factorio-eda/

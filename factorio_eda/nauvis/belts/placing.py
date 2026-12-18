@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..plan import RAW
+from .fluids import refinery_width
 from .mosaic import Site, bank_width, bounds
 
 
@@ -42,10 +43,28 @@ def anneal(
     balance=0,
     observer=None,
     legalize=True,
+    hotspots=(),
 ):
     inset = inset and "advanced-oil-processing" in f.cycles
     blocks = [b for b in bs.values() if b.key not in RAW and b.id not in mines]
+    plan = getattr(f, "extraction", {})
+    height = plan["height"] if plan.get("pinnedCenter") else 0
+    refinery = refinery_width(f) if inset and height else 0
+
+    def shift_headers(dx, dy):
+        # Keep the refinery and the spine aligned with the shifted rows.
+        # The original east edge is still the limit for contact repairs.
+        f.origin = west + dx, bottom + dy
+        f.window_width = width - dx
+
     if not blocks:
+        if refinery and f.external_refinery:
+            # A fluid-only factory has a refinery row at bottom+7 and
+            # optional cracking plants at bottom+20. Exclude the empty
+            # service margin when centering, retaining room for intakes.
+            midpoint = 13 if "chemical-plant" in f.types.values() else 7
+            dy = 31 - (height - 1) // 2 - midpoint
+            shift_headers(width // 2 - refinery // 2, min(0, dy))
         return {}
     rows = [(bank_width(b), *bounds(b), int(f.fluid(b.key)), 6 if b.pair else 0) for b in blocks]
     anchors = {key: pins[0][:2] for key, pins in mines.items()}
@@ -77,7 +96,12 @@ def anneal(
             balance,
             seed,
             iterations,
+            height,
+            refinery,
+            int(f.external_refinery),
+            len(hotspots),
         ),
+        *hotspots,
         *rows,
         *anchors.values(),
         *edges,
@@ -116,8 +140,14 @@ def anneal(
                     output.append(line)
             if proc.wait():
                 raise subprocess.CalledProcessError(proc.returncode, cmd)
+    if height:
+        _, dx, dy = output.pop(0).split()
+        if refinery or any(f.fluid(b.key) for b in blocks):
+            shift_headers(int(dx), int(dy))
     sites = {b.id: Site(*map(int, line.split())) for b, line in zip(blocks, output, strict=True)}
-    if any(s.left + bank_width(bs[key]) > west + width for key, s in sites.items()):
+    if any(
+        s.left < west or s.left + bank_width(bs[key]) > west + width for key, s in sites.items()
+    ):
         raise ValueError("packing overflow")
     # Separate unlike fluids on neighboring external headers. Reserve the
     # extra tile at this seam only, without growing any other shelf.

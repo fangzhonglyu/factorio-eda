@@ -3,6 +3,22 @@
 from ...optimization import footprint
 
 
+def geometry(tech, entities):
+    """Freeze oriented footprints for the shared Studio preview and replay."""
+    return [
+        (
+            e["name"],
+            e["x"],
+            e["y"],
+            *footprint(tech, e["name"], e["direction"]),
+            e["direction"] // 4,
+            e.get("recipe") or e.get("item") or e.get("fluid"),
+            e.get("underground"),
+        )
+        for e in entities
+    ]
+
+
 class Generation:
     """An ordered, reversible log. Net indices refer to the connections in flows.json."""
 
@@ -43,18 +59,7 @@ class Generation:
 
     def geometry(self, entities):
         # Freeze the geometry here. Pipe burial edits and deletes earlier entities.
-        return [
-            (
-                e["name"],
-                e["x"],
-                e["y"],
-                *footprint(self.tech, e["name"], e["direction"]),
-                e["direction"] // 4,
-                e.get("recipe") or e.get("item") or e.get("fluid"),
-                e.get("underground"),
-            )
-            for e in entities
-        ]
+        return geometry(self.tech, entities)
 
     def floorplan(self, keys, rows, anchors, edges, iterations):
         self.data.update(keys=keys, rows=rows, anchors=anchors, edges=edges, iterations=iterations)

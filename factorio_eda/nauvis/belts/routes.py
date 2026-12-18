@@ -77,6 +77,7 @@ def mines(f, bs):
     for key, hints in regions.items():
         f.group = key
         others = set().union(
+            f.claimed_ore,
             *(set(f.resources[k]) for k in (*RAW, "uranium-ore") if k != key and k in f.resources)
         )
         for b, anchor in zip(

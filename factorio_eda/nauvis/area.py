@@ -3,7 +3,7 @@
 from ..optimization import footprint
 
 
-def regions(tech, entities):
+def regions(tech, entities, *, core_bounds=None):
     """Use the same masks for the original and compact floorplans.
 
     Recipe groups own their machines, chests, arms, local utility strips and
@@ -59,4 +59,9 @@ def regions(tech, entities):
             x=x, y=y, width=u - x, height=v - y, area=area, occupied=occupied, fill=occupied / area
         )
 
+    if core_bounds:
+        # A snapped interface includes the service lanes and pickup rails.
+        # Do not resize it as later passes add belts or change their tiers.
+        x, y = core_bounds["x"], core_bounds["y"]
+        core = [(x, y, x + core_bounds["width"], y + core_bounds["height"])]
     return dict(core=region(core or boxes), routed=region(routed or boxes), site=region(boxes))

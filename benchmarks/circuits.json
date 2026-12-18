@@ -1,6 +1,6 @@
 {
   "profile": "base",
-  "version": "2.0.77",
+  "version": "2.1.25",
   "assumptions": {
     "power": "external",
     "quality": "normal",

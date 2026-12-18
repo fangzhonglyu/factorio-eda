@@ -226,7 +226,7 @@ def dashboard(root, preferred=None, icons=ART):
 
 def page(payload):
     html = (HERE / "dashboard.html").read_text()
-    for asset in ("dashboard.css", "dashboard.js", "design.css", "design.js"):
+    for asset in ("dashboard.css", "dashboard.js", "design.css", "design.js", "gestures.js"):
         html = html.replace(f"/*{asset}*/", (HERE / asset).read_text())
     html = html.replace(
         "/*DATA*/", json.dumps(payload, separators=(",", ":")).replace("<", "\\u003c")

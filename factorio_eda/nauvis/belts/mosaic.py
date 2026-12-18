@@ -8,7 +8,7 @@ from ..pipes import bury_runs
 from ..plan import RAW, SCIENCES, Factory
 from ..policy import ASSEMBLERS, beacon_mode, productivity_module, speed_bonus
 from .economy import equip, price_smelters
-from .fluids import plumb, refinery_width
+from .fluids import header_clearance, plumb, refinery_width
 from .path import Net, route
 from .plan import MARGIN, items, mapping, speed
 from .routes import SPLIT, belt
@@ -92,6 +92,7 @@ def prepare(
     banks=None,
     floorplan=None,
     progress=None,
+    advance=None,
 ):
     f = factory if factory is not None else Factory(tech, data, rate, targets=targets)
     bs = banks if banks is not None else mapping(f)
@@ -102,13 +103,14 @@ def prepare(
     f.survey = survey or Survey(tech, data, f.blocked)
     west, bottom, width, gap = window or (-82, -15, 116, 4)
     blocks = [b for b in bs.values() if b.key not in RAW]
-    wet = "advanced-oil-processing" in f.cycles
+    clearance = header_clearance(f)
+    has_refinery = "advanced-oil-processing" in f.cycles
     area = sum(
         (bank_width(b) + gap + 6 * bool(b.pair)) * (bounds(b)[1] - bounds(b)[0] + 1) for b in blocks
     )
-    refinery = refinery_width(f) if wet else 0
+    refinery = refinery_width(f) if has_refinery else 0
     f.external_refinery = refinery > 35 or (
-        wet and (bool(f.fluid_outputs) or not any(f.fluid(b.key) for b in blocks))
+        has_refinery and (bool(f.fluid_outputs) or not any(f.fluid(b.key) for b in blocks))
     )
     density = 0.8
     if floorplan is not None:
@@ -129,8 +131,13 @@ def prepare(
             else max(width, ceil(sqrt(area * 1.15)))
         )
         west = east - width
-    if auto_width and f.inputs and not wet:
-        # Source-only modules need no room for the neighboring drill field.
+    pinned = floorplan is not None and settings["center"] is not None
+    if auto_width and pinned and has_refinery and not blocks:
+        width = max(6, refinery)
+        west = east - width
+    if auto_width and (f.inputs or pinned) and not has_refinery:
+        # The default survey-scale width can rule out a perfectly clear
+        # pinned site for a small factory. Size the rows independently of mines.
         width = max(
             [6, ceil(sqrt(area / density))] + [bank_width(b) + 6 * bool(b.pair) for b in blocks]
         )
@@ -151,25 +158,39 @@ def prepare(
         )
         f.window_vertical = max(0, round(10 * scale))
     area += (f.window_gap - gap) * sum(bounds(b)[1] - bounds(b)[0] + 1 for b in blocks)
-    height = ceil((area + 1050 * (wet and not f.external_refinery)) / density / width) + 15
+    height = ceil((area + 1050 * (has_refinery and not f.external_refinery)) / density / width) + 15
     if f.external_refinery:
         height += 31
-    if f.inputs and not wet and not any(f.fluid(b.key) for b in blocks):
+    if (f.inputs or (pinned and len(blocks) == 1)) and not clearance:
         height = max(
             [ceil(area / (width * density))] + [bounds(b)[1] - bounds(b)[0] + 1 for b in blocks]
         )
         if len(blocks) == 1:
             height = bounds(blocks[0])[1] - bounds(blocks[0])[0] + 1
     if floorplan is None:
-        mines = f.survey.bind(f, bs, west, bottom, width, height, wet)
+        mines = f.survey.bind(f, bs, west, bottom, width, height, clearance)
     else:
+        if settings.get("snap"):
+            from .sites import inlet_spacing, outlet_spacing
+
+            inputs = [key for key in f.inputs if key not in settings["inputPins"]]
+            outputs = [key for key in f.outlets if key not in settings["pins"]]
+            needed = max(
+                sum(inlet_spacing(inputs, f.links).values()),
+                sum(outlet_spacing(outputs, f.tech.fluids).values()),
+            )
+            if settings["height"] is not None and settings["height"] < needed:
+                raise ValueError(f"Increase floorplan height to {needed} to fit the interface pins")
+            height = max(height, needed)
         height = settings["height"] or height
         minimum = sum(bank_width(b) * (bounds(b)[1] - bounds(b)[0] + 1) for b in blocks)
         if width * (height - 31 * int(f.external_refinery)) < minimum:
             raise ValueError(
                 f"Floorplan {width}×{height} cannot contain {minimum:,} production tiles"
             )
-        mines = extract(f, bs, west, bottom, width, height, wet, settings, progress)
+        mines = extract(
+            f, bs, west, bottom, width, height, clearance, settings, progress, advance, minimum
+        )
 
     if f.external_refinery:
         x, y = f.origin
@@ -185,7 +206,7 @@ def provision(f, b, key):
     """Match the speed of a bank to its allocated crafts and paired stage."""
     bonus = speed_bonus(f)
     slots = f.tech.entities[f.types[key]].get("module_slots", 0)
-    if not slots or not bonus:
+    if key in f.loadouts or not slots or not bonus:
         return (0,) * b.n
     output = items(f, b.key, "results").get(b.key, 1)
     cycles = b.rate / output
@@ -213,6 +234,7 @@ def productive(f, b, slots):
     module = productivity_module(f)
     if (
         not module
+        or k in f.loadouts
         or b.pair_broadcast
         or not f.tech.recipes[k].get("allow_productivity")
         or f.types[k] not in ASSEMBLERS
@@ -507,12 +529,16 @@ def pins(f, bs, mines, sites, west, inset=True, *, observer=None):
         plumb(f, wet, west=west, inset=True, refinery_y=top + 6, water_y=f.origin[1] + 4)
     elif wet:
         plumb(f, wet, west=west)
+    elif f.macros:
+        from .fluids import connect_inputs
+
+        connect_inputs(f)
     if f.fluid_outputs:
         from .outlets import fluid_outlets
 
         fluid_outlets(f, reserved, pads)
     f.blocked.difference_update(reserved)
-    if observer is not None and (wet or has_refinery or f.fluid_outputs):
+    if observer is not None and start < len(f.entities):
         observer.add("fluids", f.entities[start:])
     for key, (x, y) in f.outlets.items():
         sink = dict(name=key, x=x, y=y)
@@ -536,6 +562,12 @@ def pins(f, bs, mines, sites, west, inset=True, *, observer=None):
         ]
         if len(starts) != len(targets):
             raise ValueError(f"Unbalanced branch count in {k}")
+        if f.links.get(k, {}).get("overflow"):
+            # Only the first side tap is downstream of all internal demand.
+            # Bind it to the public outlet regardless of routing distance.
+            sink = list(b.consumers).index("sink")
+            for row in cost[1:]:
+                row[sink] = float("inf")
         # The first taps see only the machines upstream of them. Prefer the
         # last splitter or through lane for large draws, where the whole row
         # is available. Allow small side branches to seek the closest pin.
@@ -572,10 +604,13 @@ def pins(f, bs, mines, sites, west, inset=True, *, observer=None):
 
 
 def _commit_paths(f, nets, paths):
+    inlets = set(getattr(f, "inlets", {}).values())
     for net, path in zip(nets, paths, strict=True):
         f.group = net.group or net.item
         for x, y, d, role in path:
             belt(f, x, y, d, net.item, role)
+            if (x, y) in inlets:
+                f.entities[-1]["inlet"] = True
     f.connections = list(zip(nets, paths, strict=True))
 
 
@@ -664,7 +699,7 @@ def _strip_paths(f):
     return nets, paths
 
 
-def refine(f, bs, sites, *, observer=None, resource=True, repair=True, cleanup=False):
+def refine(f, bs, sites, **options):
     """Refine on a private copy. Any rejected edit leaves the checkpoint intact."""
     from copy import copy
 
@@ -674,34 +709,96 @@ def refine(f, bs, sites, *, observer=None, resource=True, repair=True, cleanup=F
     job.blocked = set(f.blocked)
     job.repairs = list(getattr(f, "repairs", []))
     job.routing_stats = dict(getattr(f, "routing_stats", {}))
-    _refine(job, bs, sites, observer=observer, resource=resource, repair=repair, cleanup=cleanup)
+    _refine(job, bs, sites, **options)
     f.__dict__.update(job.__dict__)
     return f
 
 
-def _refine(f, bs, sites, *, observer, resource, repair, cleanup):
-    from .economy import optimize
+def _refine(
+    f,
+    bs,
+    sites,
+    *,
+    observer=None,
+    resource=True,
+    repair=True,
+    cleanup=None,
+    aesthetic=False,
+    downgrade=False,
+    generation=False,
+    progress=None,
+):
+    from .connections import align_pipes, prune_pipes, report
+    from .economy import downgrade_rows, optimize
     from .power import critical_sites, power
     from .routability import repair_access
-    from .trim import trim
+    from .trim import align_routes, clean_routes, trim, trim_cells, turns
 
+    def substage(key, description=None):
+        if progress:
+            if not description:
+                progress("refinement_stats", dict(f.refinement))
+            progress("substage", dict(id=key, state="running" if description else "complete"))
+            if description:
+                progress("stage", description)
+
+    f.refinement = report()
+    if cleanup:
+        substage("cleanup", "Tracing belt and pipe connections and removing unused branches")
+        removed = trim_cells(f)
+        dead_pipes = prune_pipes(f)
+        f.refinement.update(
+            removed=len(removed) + len(dead_pipes),
+            beltsRemoved=len(removed),
+            pipesRemoved=len(dead_pipes),
+        )
+        if observer is not None and dead_pipes:
+            observer.pipes(f.entities)
+        if observer is not None and removed:
+            observer.emit(dict(kind="cleanup", remove=[(e["x"], e["y"]) for e in removed]))
     nets, paths = _strip_paths(f)
+    routed_count = sum(map(len, paths))
     pole_sites = critical_sites(f, nets) if (repair or f.external_refinery) else set()
     pins = {p[:2] for n in nets for p in (n.start, n.end)}
     reserved = (f.sockets | pole_sites) - pins - f.blocked
-    if resource:
+    if resource or cleanup or aesthetic:
         f.blocked.update(reserved)
         try:
-            paths = trim(f, nets, paths)
+            # The stand-alone compiler leaves cleanup unspecified and
+            # retains its resource pass. An explicit opt-out keeps the route.
+            if resource and cleanup is not False:
+                paths = trim(f, nets, paths)
             if cleanup:
-                from .trim import clean_routes
-
                 paths = clean_routes(f, nets, paths)
+                saved = max(0, routed_count - sum(map(len, paths)))
+                f.refinement["beltsRemoved"] += saved
+                f.refinement["removed"] += saved
+            if observer is not None:
+                for i, path in enumerate(paths):
+                    observer.path(i, path, None, "trim")
+            # Each decision has a checkpoint even when the user skipped the edit.
+            substage("cleanup")
+            if aesthetic:
+                substage("aesthetic", "Aligning belts and pipes without increasing length or turns")
+                aligned = align_routes(f, nets, paths)
+                for i, path in enumerate(aligned):
+                    if paths[i] != path:
+                        f.refinement["beltsAligned"] += 1
+                        f.refinement["turnsSaved"] += turns(paths[i]) - turns(path)
+                        if observer is not None:
+                            observer.path(i, path, None, "align")
+                paths = aligned
+                moved, saved = align_pipes(f, paths)
+                f.refinement["pipesAligned"] = moved
+                f.refinement["aligned"] = f.refinement["beltsAligned"] + moved
+                f.refinement["turnsSaved"] += saved
+                if moved and observer is not None:
+                    observer.pipes(f.entities)
+            substage("aesthetic")
         finally:
             f.blocked.difference_update(reserved)
-        if observer is not None:
-            for i, path in enumerate(paths):
-                observer.path(i, path, None, "trim")
+    if progress:
+        progress("stage", "Checking pole access and fitting flow controls")
     if repair:
         pole_sites.update(repair_access(f, nets, paths, observer))
     _commit_paths(f, nets, paths)
@@ -715,7 +812,13 @@ def _refine(f, bs, sites, *, observer, resource, repair, cleanup):
     limit_branches(f)
     if observer is not None:
         observer.add("controls", f.entities[start:])
-    bury_runs(f, 5)
+    before_burial = len(f.entities)
+    if cleanup is not False:
+        bury_runs(f, 5)
+    if cleanup:
+        buried = before_burial - len(f.entities)
+        f.refinement["pipesRemoved"] += buried
+        f.refinement["removed"] += buried
     if observer is not None:
         observer.pipes(f.entities)
     start = len(f.entities)
@@ -723,11 +826,31 @@ def _refine(f, bs, sites, *, observer, resource, repair, cleanup):
         optimize(f)
         if observer is not None:
             observer.add("beacons", f.entities[start:])
+    if downgrade:
+        substage("downgrade", "Checking lower machine and speed module tiers against planned rates")
+        changed, f.refinement["downgrades"] = downgrade_rows(f)
+        f.refinement["downgraded"] = len(changed)
+        if observer is not None and changed:
+            observer.emit(
+                dict(
+                    kind="downgrade",
+                    remove=[(e["x"], e["y"]) for e in changed],
+                    add=observer.geometry(changed),
+                )
+            )
+    substage("downgrade")
+    substage(
+        "power",
+        "Sizing solar generation, placing accumulators and wiring poles"
+        if generation
+        else "Covering electric loads and wiring poles",
+    )
     start = len(f.entities)
     f.blocked.difference_update(pole_sites)
-    power(f)
+    f.refinement["power"] = power(f, generation=generation, progress=progress)
     if observer is not None:
         observer.add("power", f.entities[start:])
+    substage("power")
     f.count = Counter(e["recipe"] for e in f.entities if "recipe" in e)
     f.probes = []
     for b in bs.values():

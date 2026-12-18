@@ -4,6 +4,7 @@ from fractions import Fraction
 from itertools import combinations
 from math import ceil
 
+from ...equipment import effect
 from ..policy import beacon_mode, speed_bonus
 
 
@@ -38,7 +39,11 @@ def smelting(f, b, margin):
     if target > cap:
         raise ValueError(f"Unsatisfied transport cut {b.id}")
     coverage = int((f.tech.entities["beacon"]["supply_area_distance"] + 2) // 3)
-    boosts = multipliers(f.tech, 2 * coverage + 1, speed_bonus(f))
+    boosts = (
+        [1 + effect(f.tech, f.loadouts[b.key], "speed")]
+        if b.key in f.loadouts
+        else multipliers(f.tech, 2 * coverage + 1, speed_bonus(f))
+    )
     # Conservative budgets for researched bulk pickups and long-arm drops.
     potential = [min(base * m * out, Fraction(350 * out, feed), Fraction(160)) for m in boosts]
     # Use the fewest beacons for the first feasible width. Prefer uniform
@@ -46,7 +51,7 @@ def smelting(f, b, margin):
     fanout = ceil(2 * (len(b.consumers) - 1) / 3)
     minimum = max(ceil(target / max(potential)), fanout)
     plain = max(ceil(target / potential[0]), fanout)
-    limit = min(15, plain) if beacon_mode(f) != "off" else 0
+    limit = min(15, plain) if b.key not in f.loadouts and beacon_mode(f) != "off" else 0
     for n in range(minimum, limit + 1):
         candidates = []
         for k in range(1, n + 1):

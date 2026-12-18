@@ -1,6 +1,6 @@
 # Nauvis · Six sciences
 
-Use Factorio 2.0.77 with Space Age enabled. Copy **Nauvis-Science.zip**
+Use Factorio 2.1.25 with Space Age enabled. Copy **Nauvis-Science.zip**
 intact to the saves directory and load it. The factory starts empty with
 research unlocked and external electricity. Six counters collect finished
 science at the original eastbound belt endpoints. The speed buttons help
@@ -39,13 +39,21 @@ collection script are outside the blueprint. No logistic fleet is needed.
 
 ## Extraction and floorplanning
 
-**Planning** can pin the factory center to an integer world tile. An even-size
+**Floorplan** can pin the factory center to an integer world tile. An even-size
 window uses its eastern or southern central tile. Moving this center translates
 automatic output pins. Inputs default to the west of the production window.
 Explicit `inputPins` and `pins` keep their absolute coordinates. Each input
 reserves five tiles along its eastbound approach and one tile on each side.
-If the window or a pin approach would hit an obstacle,
-the planner reports a nearby clear center when one exists.
+Studio checks the site in the first Floorplan preview. If terrain or a
+reserved approach blocks it, Studio uses the nearest clear center by default
+and displays the adjustment. Disable **Use nearest clear center if blocked**
+to require the exact tile.
+
+Existing miners reserve all compatible ore tiles in reach, including across
+chunk boundaries. Pumpjacks reserve their wells. Discovery compares the
+remaining drill and well capacity with demand including 18% reserve, before
+assigning collectors. A shortage can be addressed with more land or an
+external supply in Planning.
 
 **Floorplan** measures each patch before considering demand or the production
 window. Its drill previews are provisional. **Placement** uses the cached
@@ -91,11 +99,11 @@ Arbitrary mixed orientations and a mix of drill sizes on one continuous
 run are outside this model. Actual delivery depends on routing, downstream
 demand, power and depletion.
 
-**Big only** and **Electric only** restrict the assignment. **Auto** compares
-the three feasible layouts by the selected objective, including estimated
-feeder length. If a mixed layout cannot supply an individual feed, the
-planner also checks the single-type alternatives. Research and module caps
-apply to both peak calculations and the active subset.
+**Electric only** restricts the assignment. **Mixed** can combine both
+sizes. If a mixed layout cannot supply an individual feed, the planner
+also checks single-type alternatives. Research and module caps apply to
+both peak calculations and the active subset. Earlier checkpoints retain
+their big-only or automatic comparison settings.
 
 The JSON retains the big-only layout at the top of each patch and includes
 `electricLayout` and `mixedLayout` with their respective capacities. Positions
@@ -120,6 +128,35 @@ all splitter choices for up to eight two-way feeds. With more feeds it
 compares fully shared, fully separated and single-split variants. The
 checkpoint marks these bounded cases with `boundedAssignment`. Oil wells
 and water intakes attach during fluid routing.
+
+## Studio refinement
+
+Every refinement run starts from the routed checkpoint. The final layout
+passes the material connectivity checks before it is priced and saved.
+
+* **Clean up connections** trims unused belts and pipes while preserving
+  required endpoints, fixed equipment and ports. It also groups equal-length
+  paths toward the production core and neighboring runs. The belt alignment
+  pass preserves terminal headings and tunnel locations and rejects extra turns.
+* **Downgrade equipment** compares unlocked assembler and speed module
+  tiers on eligible single-consumer rows. Each changed machine must meet
+  its share of planned output with the sizing margin, and the row must
+  still meet its total requirement. Productivity modules, fixed modules,
+  directly coupled rows and beaconed smelters keep their existing constraints.
+  The compiler uses normal-quality items. The rate check uses calculated
+  capacity, so use the in-game test to check actual delivery.
+* **Solar + storage** adds a solar field and accumulators within
+  the loaded area and includes them in the construction bill and blueprint.
+  A solar build uses its own grid during testing. With generation off,
+  the test save supplies external electricity and the blueprint needs
+  a connection to a live grid.
+
+Solar sizing estimates simultaneous active draw, including inserter motion,
+module consumption and beacon effects. The planner reserves 10% extra
+capacity, budgets 70% of peak panel output over a full day and stores
+71 seconds of peak production for dusk through dawn. These assumptions
+use the [normal Nauvis day and solar cycle](https://wiki.factorio.com/Solar_panel).
+Clear land and unlocked solar and accumulator research are required.
 
 ## How to read the numbers
 

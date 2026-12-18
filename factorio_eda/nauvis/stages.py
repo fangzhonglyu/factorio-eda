@@ -9,7 +9,7 @@ from . import interfaces, policy
 from .area import regions
 from .belts import mosaic
 from .belts.compact import DEFAULTS, cost, path_length
-from .belts.congestion import measured
+from .belts.congestion import hotspots, measured
 from .belts.generation import Generation
 from .belts.placing import anneal
 from .belts.plan import mapping
@@ -22,17 +22,19 @@ DEFAULT_SETTINGS = {
     "map": {"seed": 78},
     "planning": {
         "targets": dict.fromkeys(SCIENCES, 60),
-        "center": None,
         "inputs": {},
         "macros": [],
     },
     "synthesis": policy.DEFAULT_POLICY,
     "floorplan": {
+        "center": None,
+        "nearest": True,
         "density": 0.8,
         "width": None,
         "height": None,
         "pins": {},
         "inputPins": {},
+        "snap": False,
         "objective": "efficiency",
         "drill": "mixed",
     },
@@ -43,10 +45,18 @@ DEFAULT_SETTINGS = {
         "vertical": 0,
         "balance": 0.18,
         "trials": 1,
+        "reduceCongestion": False,
     },
     "routing": {"retries": 60, "repair": True},
-    "refinement": {"cleanup": True, "repair": True, "objective": "balanced"},
-    "export": {},
+    "refinement": {
+        "cleanup": True,
+        "aesthetic": False,
+        "downgrade": False,
+        "generation": False,
+        "repair": True,
+        "objective": "balanced",
+    },
+    "export": {"verify": False},
 }
 STAGES = tuple(DEFAULT_SETTINGS)
 
@@ -79,6 +89,8 @@ def plan(tech, targets, terrain, send, *, inputs=None, macros=None):
         send("row", record)
     return dict(
         targets=f.targets,
+        macroOutputs=f.macro_outputs,
+        macroShortfalls=f.macro_shortfalls,
         inputs=f.inputs,
         macros=[
             dict(
@@ -88,9 +100,9 @@ def plan(tech, targets, terrain, send, *, inputs=None, macros=None):
             for m in f.macros
         ],
         byproducts={
-            k: float(q - targets.get(k, 0))
+            k: float(q - f.targets.get(k, 0))
             for k, q in f.fluid_outputs.items()
-            if q > targets.get(k, 0)
+            if q > f.targets.get(k, 0)
         },
         demand={k: float(v) for k, v in f.raw.items()},
         recipes=recipes,
@@ -180,8 +192,19 @@ def synthesis(f, settings, send):
 
 
 def floorplan(f, settings, send):
-    send("stage", "Finding drill sites on the survey")
-    width = settings["width"] or DEFAULTS[0].width
+    current = None
+
+    def advance(key=None, description=None):
+        nonlocal current
+        if current:
+            send("substage", dict(id=current, state="complete"))
+        current = key
+        if key:
+            send("substage", dict(id=key, state="running"))
+            send("stage", description)
+
+    advance("bounds", "Sizing the production window and checking pin constraints")
+    width = settings.get("width") or DEFAULTS[0].width
     f, banks, mines = mosaic.prepare(
         f.tech,
         f.terrain,
@@ -190,13 +213,15 @@ def floorplan(f, settings, send):
         paired=True,
         factory=f,
         banks=f.banks,
-        floorplan=settings,
+        floorplan={"nearest": True, **settings},
         progress=send,
+        advance=advance,
         window=(DEFAULTS[0].east - width, DEFAULTS[0].bottom, width, DEFAULTS[0].gap),
-        auto_width=settings["width"] is None,
+        auto_width=settings.get("width") is None,
     )
     f.banks = banks
     f.mine_pins = mines
+    advance()
     return f.extraction
 
 
@@ -233,48 +258,71 @@ def _nets(f):
     return rows
 
 
-def place(f, options, send):
-    send("stage", "Annealing production rows against extraction sites and output pins")
+def place(f, options, send, *, hotspots=()):
+    lock = getattr(f, "row_lock", None)
+    send(
+        "stage",
+        "Reconnecting pins to fixed production rows"
+        if lock
+        else "Annealing production rows against extraction sites and output pins",
+    )
     observer = _observe(f, send)
     west, bottom = f.origin
     f.seed = options["seed"]
     f.settings = dict(
         options,
         width=f.window_width,
-        gap=f.window_gap if options["gap"] == 4 else options["gap"],
+        gap=f.window_gap if options["gap"] == 4 and not hotspots else options["gap"],
         vertical=max(
             options["vertical"], int(f.external_refinery), getattr(f, "window_vertical", 0)
         ),
     )
     anchors = dict(f.mine_pins)
     anchors.update(interfaces.fixed_sources(f))
-    f.sites = anneal(
-        f,
-        f.banks,
-        anchors,
-        west=west,
-        width=f.window_width,
-        bottom=bottom,
-        gap=f.settings["gap"],
-        vertical=f.settings["vertical"],
-        seed=f.seed,
-        iterations=options["iterations"],
-        balance=options["balance"],
-        observer=observer,
-    )
+    if lock:
+        f.origin = tuple(lock["origin"])
+        f.window_width = lock["width"]
+        f.settings = lock["settings"]
+        if f.sites:
+            observer.floorplan(lock["keys"], lock["rows"], lock["anchors"], lock["edges"], 0)
+            observer.incumbent(
+                0, 0, [c for s in f.sites.values() for c in (s.left, s.center, s.flip)]
+            )
+            observer.sample(0, 0, 0, 0, 0, 0, "fixed")
+    else:
+        f.sites = anneal(
+            f,
+            f.banks,
+            anchors,
+            west=west,
+            width=f.window_width,
+            bottom=bottom,
+            gap=f.settings["gap"],
+            vertical=f.settings["vertical"],
+            seed=f.seed,
+            iterations=options["iterations"],
+            balance=options["balance"],
+            observer=observer,
+            hotspots=hotspots,
+        )
+    west, bottom = f.origin
     if not f.sites:
         # A pure fluid design is laid out by the refinery/pipe planner,
         # with no item-production rows for the annealer.
-        observer.floorplan([], [], f.outlets, [], 0)
+        observer.floorplan([], [], dict(f.outlets), [], 0)
         observer.incumbent(0, 0, [])
         observer.sample(0, 0, 0, 0, 0, 0, "fluid")
     if f.extraction.get("provisional"):
         from .belts.extraction import bind_mines
+        from .belts.ports import fit_edges
+
+        fit_edges(f)
 
         send("stage", "Fitting mining rows around the placed production blocks")
         f.mine_pins = bind_mines(f, f.banks, f.sites)
         f.mine_pins.update(interfaces.install(f))
         anchors = observer.data["anchors"]
+        anchors.update(f.outlets)
         anchors.update({k: pins[0][:2] for k, pins in f.mine_pins.items()})
         final = dict(
             collectors=observer.geometry(f.entities), resources=list(f.discovery), anchors=anchors
@@ -309,12 +357,64 @@ def place(f, options, send):
     f.metrics = {
         "score": round(
             quality
-            + 20 * risk["congested"]
-            + 3 * risk["contested"]
+            + _pressure(risk)[0]
             + 1000 * (len(risk["blocked_pins"]) + len(risk["blocked_power"])),
             3,
         )
     }
+
+
+def _pressure(risk):
+    return 20 * risk["congested"] + 3 * risk["contested"], risk["peak"]
+
+
+def _reduce_congestion(f, record, options, send):
+    """Repack from the same floorplan and retain only verified forecast improvements."""
+    first = f.estimate
+    regions = hotspots(first)
+    report = dict(
+        before={k: first[k] for k in ("congested", "contested", "peak")},
+        regions=len(regions),
+        accepted=False,
+    )
+    # Try the current spacing, then open horizontal routing channels and
+    # finally both axes. Keep the seed, floorplan and fixed interfaces.
+    original = f.settings
+    for step, (across, down) in enumerate(((0, 0), (0, 1), (1, 1)), 1):
+        if not regions or not _pressure(f.estimate)[0]:
+            break
+        send("stage", f"Repacking rows around {len(regions)} contested regions · pass {step}")
+        trial = restore(deepcopy(record), f.tech, f.terrain)
+        proposal = dict(
+            options,
+            gap=min(16, original["gap"] + across),
+            vertical=min(8, original["vertical"] + down),
+        )
+        weighted = [(x, y, pitch, weight / (2 + 2 * across)) for x, y, pitch, weight in regions]
+        try:
+            place(trial, proposal, send, hotspots=weighted)
+            risk = trial.estimate
+            # Do not exchange fewer conflicts for broken terminals, missing
+            # power sites or a less detailed forecast.
+            if (
+                _pressure(risk) < _pressure(f.estimate)
+                and all(risk[k] <= first[k] for k in report["before"])
+                and risk["probed"] >= first["probed"]
+                and all(
+                    len(risk[k]) <= len(first[k])
+                    for k in ("issues", "blocked_pins", "blocked_power")
+                )
+            ):
+                f = trial
+                report["accepted"] = True
+        except ValueError as exc:
+            report["rejected"] = str(exc)
+    if regions:
+        send("stage", "Selected the placement with the lowest estimated congestion")
+        send("floorplan", dict(f.generation, sinks=f.sinks, nets=_nets(f)))
+    f.estimate["feedback"] = report
+    send("estimate", f.estimate)
+    return f
 
 
 def route(f, settings, send):
@@ -340,7 +440,10 @@ def route(f, settings, send):
 
 def refine(f, settings, send):
     observer = _observe(f, send)
-    send("stage", "Shortening routes, fitting flow controls and legalizing power")
+    # Keep speculative edits out of the reusable routing replay if a late
+    # substage (for example solar placement) rejects this candidate.
+    observer.events = list(observer.events)
+    send("stage", "Checking routed connections and fitting flow controls")
     mosaic.refine(
         f,
         f.banks,
@@ -348,16 +451,21 @@ def refine(f, settings, send):
         observer=observer,
         repair=settings["repair"],
         cleanup=settings.get("cleanup", True),
+        aesthetic=settings.get("aesthetic", False),
+        downgrade=settings.get("downgrade", False),
+        generation=settings.get("generation", False),
+        progress=send,
     )
     send("stage", "Tracing material paths and pricing construction")
     f.metrics = cost(f)
+    f.generation = dict(observer.data, events=observer.events)
 
 
 def _physical_result(f):
     if hasattr(f, "connections"):
         f.routing_stats["actual"] = measured(f.connections, f.generation["events"], f.estimate)
     counts = Counter(e["name"] for e in f.entities)
-    boxes = regions(f.tech, f.entities)
+    boxes = regions(f.tech, f.entities, core_bounds=f.extraction.get("interfaceBounds"))
     points = [(e["x"], e["y"]) for e in f.entities]
     wires = [[*points[a - 1], *points[b - 1]] for a, b in f.wires]
     f.generation.update(
@@ -372,6 +480,7 @@ def _physical_result(f):
         blocks=len(f.sites),
         nets=len(f.nets),
         belts=counts[BELT] + counts[UG] + counts[SPLIT],
+        pipes=counts["pipe"] + counts["pipe-to-ground"],
         beacons=counts["beacon"],
         drills=counts["big-mining-drill"] + counts["electric-mining-drill"],
         tunnels=counts[UG] // 2,
@@ -391,6 +500,7 @@ def _physical_result(f):
         extraction={k: v for k, v in f.extraction.items() if k not in ("patches", "fullPatches")},
         repairs=getattr(f, "repairs", []),
         cleanup=getattr(f, "cleanup", None),
+        refinement=getattr(f, "refinement", None),
         routing=getattr(f, "routing_stats", {}),
     )
 
@@ -398,11 +508,18 @@ def _physical_result(f):
 def physical(stage, settings, records, tech, terrain, send):
     """Advance all surviving candidates. A rejection never destroys the previous stage."""
     if stage == "placement":
+        lock = records[0].get("row_lock")
+        if lock and lock["options"] != settings:
+            records[0].pop("row_lock")
+            records[0]["extraction"].pop("fixedCore", None)
+            lock = None
         seeds = [
             (settings["seed"] + s.seed - DEFAULTS[0].seed - 1) % 999999 + 1
             for s in DEFAULTS[: settings["trials"]]
         ]
         jobs = [(records[0], dict(settings, seed=seed)) for seed in seeds]
+        if lock:
+            jobs = [(records[0], dict(settings, seed=lock["settings"]["seed"]))]
     else:
         jobs = [(record, record["settings"]) for record in records]
     metric = {"materials": "raw_cost", "area": "area", "balanced": "score"}[
@@ -418,6 +535,8 @@ def physical(stage, settings, records, tech, terrain, send):
             f = restore(deepcopy(record) if stage == "placement" else record, tech, terrain)
             if stage == "placement":
                 place(f, options, send)
+                if options.get("reduceCongestion") and not lock:
+                    f = _reduce_congestion(f, record, options, send)
             else:
                 {"routing": route, "refinement": refine}[stage](f, settings, send)
             result = _physical_result(f)
@@ -452,6 +571,8 @@ def physical(stage, settings, records, tech, terrain, send):
     if not viable:
         raise ValueError(" · ".join(dict.fromkeys(r["reason"] for r in trials)))
     viable.sort(key=lambda v: v[:2])
+    if stage == "placement" and settings.get("reduceCongestion"):
+        viable.sort(key=lambda v: (len(v[2].estimate["issues"]), _pressure(v[2].estimate)))
     _, _, winner, result = viable[0]
     result["trials"] = trials
     if stage == "refinement":

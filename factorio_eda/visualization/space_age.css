@@ -1,0 +1,97 @@
+/* Space Age recipe planner */
+#space-link,.space-entry{border-color:#414968;color:#c7c6ff;background:#24283c}
+.space-entry{width:100%;height:auto;white-space:normal;text-align:left;justify-content:flex-start;gap:13px;padding:16px 20px;margin-top:13px;border-radius:9px}
+.space-entry b{font-size:15px}
+.space-entry span{color:#bec8dc;font-weight:400}
+.space-entry svg:last-child{margin-left:auto}
+#space-age{width:min(1490px,97vw);height:min(1040px,95dvh);max-height:95dvh;overflow:hidden;background:#151b22}
+#space-age[open]{display:flex;flex-direction:column}
+.sa-top{padding:12px 18px 5px}
+.sa-top small,#space-age small{display:block;font-size:12px;color:#9eaec2;font-weight:450;line-height:1.5;letter-spacing:0}
+#space-age .sa-top small{display:inline-block;margin-left:10px;font-family:var(--mono)}
+#sa-surfaces,.sa-buttons,.sa-equation,.sa-formula,.sa-name,.sa-step,.sa-target,.sa-material,.sa-grade,.sa-rate,.sa-recipe,.sa-ledger h3{display:flex;align-items:center;gap:7px}
+#sa-surfaces{gap:5px;padding:7px 18px 13px;overflow:auto;flex:none}
+#sa-surfaces button{background:#202935;border-color:#334050;flex:1;height:44px;font-size:14px}
+#sa-surfaces img{width:30px;height:30px}
+#space-age .selected-value,#space-age .sa-recipe[aria-pressed=true]{color:#ffce94;border-color:#ae804b;background:#3b3027}
+#space-age button:disabled{opacity:.55}
+#space-age button:not(.primary):hover:not(:disabled){border-color:#78899c;background:#354354}
+.sa-grid{display:grid;grid-template-columns:minmax(232px,23%) minmax(380px,1fr) minmax(260px,28%);flex:1;min-height:0;border-top:1px solid #35404d}
+.sa-grid>section{min-width:0;padding:14px 16px;overflow:auto;overscroll-behavior:contain}
+.sa-grid>section+section{border-left:1px solid #35404d}
+.sa-catalog{display:flex;flex-direction:column;gap:8px}
+.sa-catalog>*{flex:none}
+#sa-list{flex:1;overflow:auto;padding-right:3px}
+#sa-count{color:var(--dim);font:12px var(--mono)}
+#sa-count button{font:12px system-ui;height:24px;color:var(--blue)}
+.sa-filtered{color:#b9c5d8;font-size:12px;margin-bottom:8px}
+.sa-recipe{width:100%;height:auto;text-align:left;white-space:normal;justify-content:flex-start;padding:7px;gap:10px}
+.sa-recipe>span{min-width:0;overflow-wrap:anywhere}
+.sa-recipe svg{margin-left:auto;color:var(--orange)}
+.sa-recipe img{width:31px;height:31px}
+#sa-detail{background:#10161d;padding:20px}
+.sa-name{gap:12px}
+.sa-name img{width:44px;height:44px}
+.sa-name h2{font-size:21px;line-height:1.2}
+.sa-equation{margin-top:14px;flex-wrap:wrap;gap:7px 14px}
+.sa-equation .ui-icon{color:var(--orange)}
+.sa-formula{font:12px var(--mono);gap:4px}
+.sa-info{margin-top:12px;color:#a5b7ca;font-size:12px}
+.sa-info summary{cursor:pointer}
+.sa-info .row{font-size:12px;padding-block:4px}
+.sa-target{border-top:1px solid var(--edge);margin-top:14px;padding-top:12px;align-items:flex-start;justify-content:space-between;gap:14px}
+.sa-target label{width:115px;flex:none;display:grid;gap:6px;font-weight:550;font-size:13px}
+.sa-target input{border-color:#916639;background:#251f1b;color:#ffe1b3}
+.sa-buttons{flex-wrap:wrap;gap:5px}
+.sa-buttons button{background:#1e2630;border-color:#36414e;color:#cadaec;font-size:12px;padding:4px 8px;height:auto;min-height:32px;white-space:normal}
+.sa-group{margin-top:13px}
+.sa-group h3,.sa-target h3,.sa-result h3{margin-bottom:6px;font-size:13px;font-weight:530;color:#b8c7d8;letter-spacing:0}
+.sa-grade{font-size:12px;gap:4px}
+.sa-grade img,.sa-material .sa-grade img{width:16px;height:16px}
+.sa-grade[data-grade=uncommon]{color:#8cdb83}
+.sa-grade[data-grade=rare]{color:#90bfff}
+.sa-grade[data-grade=epic]{color:#d8a8f6}
+.sa-grade[data-grade=legendary]{color:#ffb865}
+.sa-material{min-width:0;font-size:13px;line-height:1.3}
+.sa-material img,.sa-buttons img{width:23px;height:23px}
+.sa-result{margin-top:18px;background:#171f29;border-radius:8px;padding:13px 15px;border:1px solid #344254}
+.sa-result .between{padding-bottom:12px}
+.sa-result h3{margin-top:12px}
+.sa-result .row{padding-block:3px;font-size:12px}
+.sa-rate{justify-content:space-between;gap:10px;padding-block:3px;min-height:31px}
+.sa-rate>button{min-width:0;background:none;white-space:normal;text-align:left;height:auto;padding:2px 3px}
+.sa-rate>button svg{color:#8aa9cf}
+.sa-rate b{font:12px var(--mono);flex:none}
+.sa-rate.sa-goal{color:var(--mint)}
+#sa-output .error{margin:14px 0 8px}
+#sa-plan h2{font-size:16px}
+#sa-plan .secondary{font-size:12px;height:30px}
+#sa-plan>small{margin:3px 0 13px}
+.sa-step{background:#202934;border:1px solid #343f4e;border-radius:7px;margin-bottom:6px}
+.sa-step.sa-editing{border-color:#a98455}
+.sa-step button:first-child{flex:1;justify-content:flex-start;height:auto;text-align:left;padding:8px;white-space:normal}
+.sa-step .square{flex:none}
+.sa-ledger{margin-top:16px;padding-top:12px;border-top:1px solid #374150}
+.sa-ledger h3{justify-content:space-between}
+#sa-plan .sa-ledger>small{font-weight:570;margin:11px 0 4px;text-transform:uppercase;font-size:11px;letter-spacing:.6px}
+.sa-ledger .sa-material{font-size:12px;flex-wrap:wrap;gap:5px}
+.sa-ledger .sa-material img{width:19px;height:19px}
+@media(max-width:1240px){
+  header:has(#designTitle:not([hidden])) #space-link{font-size:0;gap:0;padding:0 9px}
+  .sa-grid>section,#sa-detail{padding:12px}
+}
+@media(max-width:960px){
+  #space-age{overflow:auto}
+  #space-age .sa-top{position:sticky;top:0;background:#151b22;z-index:1}
+  .sa-grid{grid-template-columns:212px minmax(0,1fr);flex:none;min-height:auto}
+  #sa-plan{grid-column:1/-1;border-top:1px solid var(--edge)}
+  #sa-list{max-height:75vh}
+  .sa-target{flex-wrap:wrap}
+}
+@media(max-width:670px){
+  .sa-grid{display:block}
+  #sa-list{max-height:180px}
+  .space-entry{display:flex;flex-wrap:wrap}
+  #space-age .sa-top small{display:block;margin-left:0}
+  .space-entry svg:last-child{display:none}
+}

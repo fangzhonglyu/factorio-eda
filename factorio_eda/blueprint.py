@@ -93,7 +93,7 @@ def blueprint(analysis: Analysis, tech: Technology, *, layout_only: bool = False
                 if op.quality != "normal":
                     entity["recipe_quality"] = op.quality
             if modules := op.modules:
-                # 2.0 module inventories from the engine's own blueprint export.
+                # Factorio 2.x uses inventory 4 for crafter modules and 2 for drill modules.
                 inventory = 2 if kind == "mining-drill" else 4
                 entity["items"] = [
                     {

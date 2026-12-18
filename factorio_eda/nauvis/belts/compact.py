@@ -64,7 +64,9 @@ def path_length(path):
 
 
 def cost(f):
-    boxes = regions(f.tech, f.entities)
+    boxes = regions(
+        f.tech, f.entities, core_bounds=getattr(f, "extraction", {}).get("interfaceBounds")
+    )
     items = measure(f.tech, f.entities, 0)
     physical = trace(f)
     travel = sum(path_length(p) for _, p in f.connections)
@@ -117,7 +119,7 @@ def ranked(
     auto_width=False,
 ):
     if not data.get("peaceful"):
-        raise ValueError("Expected a peaceful Nauvis survey")
+        raise ValueError("Expected a peaceful Nauvis map")
     if objective not in ("balanced", "materials", "area"):
         raise ValueError(f"Unknown objective {objective}")
     candidates = []

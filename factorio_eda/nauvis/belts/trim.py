@@ -3,10 +3,141 @@
 from dataclasses import replace
 from functools import cache
 from itertools import pairwise
+from math import floor
 
+from ...coverage import unavailable
 from ...optimization import ingredients
 from .path import STEPS, _existing, _Grid
 from .routes import BELT, UG
+
+
+def trim_cells(f):
+    """Drop cell rails before their first emitter or beyond their final pickup."""
+    from .audit import trace
+
+    unused = set()
+    trace(f, unused=unused)
+    if not unused:
+        return []
+    removed = [f.entities[i] for i in sorted(unused)]
+    f.entities = [e for i, e in enumerate(f.entities) if i not in unused]
+    for e in removed:
+        f.occupied.remove((floor(e["x"]), floor(e["y"])))
+    return removed
+
+
+def turns(path):
+    """Count changes of heading, including those at tunnel mouths."""
+    return sum(a[2] != b[2] for a, b in pairwise(path))
+
+
+def _belt_cost(run, bends, neighbors, center, pipes=None):
+    """Prefer fewer bends, proximity to the production core and parallel runs."""
+    # Compare average distance to the core. Sharing an edge offsets six
+    # tiles of distance, and eliminating a bend offsets twice that amount.
+    cost = 12 * bends * len(run)
+    for x, y, d, _ in run:
+        if center:
+            cost += abs(x - center[0]) + abs(y - center[1])
+        for dx, dy in (STEPS[(d + 1) % 4], STEPS[(d - 1) % 4]):
+            if neighbors.get((x + dx, y + dy)) in (-1, d % 2):
+                cost -= 6
+            elif pipes is not None and (x + 2 * dx, y + 2 * dy) in pipes:
+                # Independent fluid lines need an empty tile between runs.
+                cost -= 4
+    return cost
+
+
+def _align_run(path, start, stop, blocked, neighbors, center):
+    """Slide surface elbows and doglegs. Keep both boundary tiles fixed."""
+    x, y = path[start][:2]
+    u, v, outgoing, _ = path[stop]
+    incoming = path[start - 1][2]
+    segment = path[start:stop]
+    bends = turns(path[start - 1 : stop + 1])
+    score = _belt_cost(segment, bends, neighbors, center)
+    best = segment
+    for order in _options(x, y, u, v, len(segment), bends):
+        headings = [incoming, *(d for d, _ in order), outgoing]
+        trial_bends = sum(a != b for a, b in pairwise(headings))
+        if (
+            sum(n for _, n in order) != len(segment)
+            or any((a - b) % 4 == 2 for a, b in pairwise(headings))
+            or trial_bends > bends
+        ):
+            continue
+        a, b = x, y
+        trial = []
+        for d, n in order:
+            dx, dy = STEPS[d]
+            for _ in range(n):
+                trial.append((a, b, d, None))
+                a, b = a + dx, b + dy
+        if any(p[:2] in blocked for p in trial):
+            continue
+        value = _belt_cost(trial, trial_bends, neighbors, center)
+        if value < score:
+            score, best = value, tuple(trial)
+    return best
+
+
+def production_center(f):
+    # Keep distant collectors and power hardware out of the core estimate.
+    machines = [e for e in f.entities if e.get("recipe") and not e.get("macro")]
+    center = None
+    if machines:
+        center = tuple(
+            (min(e[k] for e in machines) + max(e[k] for e in machines) - 1) / 2 for k in ("x", "y")
+        )
+    return center
+
+
+def align_routes(f, nets, paths):
+    """Pull paths inward without adding turns, tiles or tunnels to any route."""
+    center = production_center(f)
+    fixed, incoming, _ = _existing(f, f.tech.entities[UG]["max_distance"])
+    blocked = f.occupied | f.blocked | set(incoming)
+    neighbors = {p: d % 2 for p, (d, role, _, name) in fixed.items() if name == BELT}
+    neighbors.update(
+        {(floor(e["x"]), floor(e["y"])): -1 for e in f.entities if e["name"] == "pipe"}
+    )
+    for net, path in zip(nets, paths, strict=True):
+        x, y, d = net.end
+        dx, dy = STEPS[d]
+        blocked.add((x + dx, y + dy))
+        blocked.update(p[:2] for p in path)
+        neighbors.update({(x, y): d % 2 for x, y, d, role in path if not role})
+    result = []
+    for original in paths:
+        path = tuple(original)
+        for p in path:
+            neighbors.pop(p[:2], None)
+        # Keep the terminal headings, buried runs and their approaches fixed.
+        # Every candidate has exactly the same number of steps, so the next
+        # window can be visited using indices from the original walk.
+        starts = (
+            [1]
+            + [i for i in range(2, len(path) - 2) if path[i - 1][2:] != path[i][2:]]
+            + [len(path) - 2]
+        )
+        for j in range(len(starts) - 2):
+            for span in (3, 2):
+                if j + span >= len(starts):
+                    continue
+                lo, hi = starts[j], starts[j + span]
+                if any(p[3] for p in path[lo : hi + 1]):
+                    continue
+                # A set difference must not release a hard keepout. Only
+                # unreserve the path interior, never an inlet or outlet.
+                blocked.difference_update(p[:2] for p in path[lo:hi])
+                run = _align_run(path, lo, hi, blocked, neighbors, center)
+                if run != path[lo:hi] and any(unavailable(f, x, y) for x, y, _, _ in run):
+                    run = path[lo:hi]
+                path = path[:lo] + run + path[hi:]
+                blocked.update(p[:2] for p in run)
+        neighbors.update({(x, y): d % 2 for x, y, d, role in path if not role})
+        result.append(path)
+    return result
 
 
 def _buried(path):
@@ -63,8 +194,7 @@ def _metrics(path, cost):
     pairs = sum(role == "input" for _, _, _, role in path)
     items = (len(path) - 2 * pairs) * cost[0] + pairs * cost[1]
     travel = 1 + sum(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in pairwise(path))
-    turns = sum(a[2] != b[2] for a, b in pairwise(path))
-    return items, travel, turns, pairs
+    return items, travel, turns(path), pairs
 
 
 def _options(x, y, u, v, length, turns):
@@ -185,6 +315,11 @@ def trim(f, nets, paths):
         taken.difference_update(p[:2] for p in path)
         buried.difference_update(_buried(path))
         result = _shortcuts(path, hard | taken, buried, reach, cost)
+        if result != path and (
+            any(unavailable(f, x, y) for x, y, _, _ in result)
+            or any(unavailable(f, x, y) for x, y, _ in _buried(result))
+        ):
+            result = path
         paths[i] = result
         taken.update(p[:2] for p in result)
         buried.update(_buried(result))

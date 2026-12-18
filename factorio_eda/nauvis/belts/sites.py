@@ -5,10 +5,62 @@ from math import ceil, floor
 
 import numpy as np
 
+from ...coverage import Coverage, existing_claims
 from ..plan import RAW
 from .routes import SPLIT, belt
 
 STEPS = ((0, -1), (1, 0), (0, 1), (-1, 0))
+
+
+def edge_offsets(keys, height):
+    """Space eastbound terminals down the edge, measured from the bottom tile."""
+    return {key: 1 - height + height * (i + 1) // (len(keys) + 1) for i, key in enumerate(keys)}
+
+
+def inlet_spacing(keys, links):
+    """The first pin needs one row. Leave extra room beside splitters."""
+    spacing = dict.fromkeys(keys, 1)
+    for a, b in zip(keys, keys[1:], strict=False):
+        splitter = any(len(links.get("input/" + k, {}).get("consumers", {})) > 1 for k in (a, b))
+        spacing[b] = 3 if splitter else 2
+    return spacing
+
+
+def outlet_spacing(keys, wide):
+    """Leave side clearance around outlet pumps and merges."""
+    spacing = dict.fromkeys(keys, 1)
+    for a, b in zip(keys, keys[1:], strict=False):
+        if a in wide or b in wide:
+            spacing[b] = 3
+    return spacing
+
+
+def fit_column(columns, top, bottom, keys, legal, spacing):
+    """Place a whole side at once. Move past a blockage without staggering pins."""
+    offsets = edge_offsets(keys, bottom - top)
+    for x in columns:
+        # Find the last feasible row for each terminal, leaving room for all
+        # later terminals. Then choose the closest feasible row to each target.
+        last = {}
+        y = bottom - 1
+        for key in reversed(keys):
+            while y >= top and not legal(key, x, y):
+                y -= 1
+            if y < top:
+                break
+            last[key] = y
+            y -= spacing[key]
+        else:
+            y = top - 1
+            result = {}
+            for key in keys:
+                first = top if not result else y + spacing[key]
+                target = bottom - 1 + offsets[key]
+                choices = sorted(range(first, last[key] + 1), key=lambda v: abs(v - target))
+                y = next(v for v in choices if legal(key, x, v))
+                result[key] = x, y
+            return x, result
+    raise ValueError("No clear edge fits the interface pins. Increase the floorplan height.")
 
 
 def integral(mask):
@@ -106,12 +158,14 @@ class Survey:
         self.radius = r = terrain["radius"]
         self.tech = tech
         self.solid = {}
-        occupied = np.zeros((2 * r, 2 * r), dtype=np.int64)
+        self.coverage = Coverage(terrain)
+        occupied = self.coverage.mask()
         for x, y in blocked:
             if -r <= x < r and -r <= y < r:
                 occupied[y + r, x + r] = 1
         self.land = integral(occupied)
-        self.ore = np.zeros_like(occupied)
+        self.ore = np.zeros(occupied.shape, dtype=np.int64)
+        claims = existing_claims(tech, terrain)
         for i, (key, points) in enumerate(terrain["resources"].items(), 1):
             if tech.resources.get(key, {}).get("category") == "basic-fluid":
                 continue
@@ -121,6 +175,22 @@ class Survey:
             # The survey can return resources that only touch the boundary.
             inside = (x >= -r) & (x < r) & (y >= -r) & (y < r)
             x, y, q = x[inside], y[inside], q[inside]
+            if self.coverage.partial:
+                known = (self.coverage.tiles[y + r, x + r] & Coverage.UNKNOWN) == 0
+                x, y, q = x[known], y[known], q[known]
+                if not len(x):
+                    continue
+            if key in claims:
+                # Leave claimed ore visible as foreign material to every drill,
+                # including a new drill searching for the same mineral. Removing
+                # it altogether would let nearby drills harvest it anyway.
+                available = np.fromiter(
+                    (p not in claims[key] for p in zip(x, y, strict=True)), bool, len(x)
+                )
+                self.ore[y[~available] + r, x[~available] + r] = -1
+                x, y, q = x[available], y[available], q[available]
+                if not len(x):
+                    continue
             self.ore[y + r, x + r] = i
             if key in RAW:
                 self.solid[key] = (i, x + r, y + r, q)
@@ -131,7 +201,7 @@ class Survey:
         if key in self.centers:
             return self.centers[key]
         if key not in self.solid:
-            raise ValueError(f"No {key} in the surveyed area")
+            raise ValueError(f"No {key} in the loaded area")
         tag, x, y, q = self.solid[key]
         h = floor(self.tech.entities["big-mining-drill"]["resource_searching_radius"])
         n = 2 * h + 1
@@ -140,7 +210,10 @@ class Survey:
         amounts = np.zeros_like(self.ore)
         amounts[y, x] = q
         deposits = integral(amounts)
-        other = integral((self.ore != 0) & (self.ore != tag))
+        foreign = (self.ore != 0) & (self.ore != tag)
+        if self.coverage.partial:
+            foreign |= (self.coverage.tiles & Coverage.UNKNOWN) != 0
+        other = integral(foreign)
         center = np.zeros_like(self.ore)
         y, x = np.nonzero(
             deposits[5:, 5:] - deposits[:-5, 5:] - deposits[5:, :-5] + deposits[:-5, :-5]
@@ -241,7 +314,9 @@ class Survey:
             for j in ids[:512]
         ]
 
-    def inlet_sites(self, inputs, fixed, box, outlets, *, tight=False, offsets=None):
+    def inlet_sites(
+        self, inputs, fixed, box, outlets, *, tight=False, offsets=None, snap=False, links=None
+    ):
         """Assign eastbound input terminals near the west edge, with a clear approach."""
         if not inputs:
             return {}
@@ -250,7 +325,10 @@ class Survey:
         if tight:
             west += 3
         mask = np.diff(np.diff(self.land, axis=0), axis=1)
-        mask[top + r : bottom + r, west + r : east + r] = 1
+        # Before placement, the input tile can sit directly alongside
+        # the production window. Final contacts follow the packed rows.
+        reserve = west + (3 if snap else 0)
+        mask[top + r : bottom + r, reserve + r : east + r] = 1
         for key, (x, y) in outlets.items():
             approach = 4 if key in self.tech.fluids else 2
             mask[y + r, max(0, x + r - approach) : x + r + 2] = 1
@@ -262,6 +340,24 @@ class Survey:
         land = integral(mask)
         clear = land[3:, 5:] - land[:-3, 5:] - land[3:, :-5] + land[:-3, :-5] == 0
         auto = [k for k in inputs if k not in fixed]
+        if snap:
+            # The pin lies one tile in from its 5x3 approach rectangle.
+            def legal(key, x, y):
+                i, j = x + r - 1, y + r - 1
+                return 0 <= i < clear.shape[1] and 0 <= j < clear.shape[0] and clear[j, i]
+
+            try:
+                _, pins = fit_column(
+                    range(west - 1, west - 6, -1),
+                    top + 1,
+                    bottom - 4,
+                    auto,
+                    legal,
+                    inlet_spacing(auto, links or {}),
+                )
+            except ValueError:
+                return None
+            return {**inlets, **pins}
         for i, key in enumerate(auto, 1):
             y, x = np.nonzero(clear)
             if not len(x):
@@ -276,26 +372,67 @@ class Survey:
             clear[max(0, b - 2) : b + 3, max(0, a - 4) : a + 5] = False
         return inlets
 
+    def _edge_outlets(self, x, bottom, height, sinks, fixed, land):
+        """Slide an obstructed port along the edge without moving the factory."""
+        r = self.radius
+        result = dict(fixed or {})
+        auto = [key for key in sinks if key not in result]
+        fluids = self.tech.fluids
+
+        def legal(key, x, y):
+            approach = 4 if key in fluids else 2
+            if not -r + approach <= x < r - 2:
+                return False
+            if area(land, x + r - approach, y + r, approach + 2, 1):
+                return False
+            return not any(
+                x - approach < u + 2
+                and u - (4 if item in fluids else 2) < x + 2
+                and abs(v - y) < (3 if key in fluids or item in fluids else 1)
+                for item, (u, v) in result.items()
+            )
+
+        try:
+            _, pins = fit_column(
+                [x], bottom - height + 1, bottom + 1, auto, legal, outlet_spacing(auto, fluids)
+            )
+        except ValueError:
+            return None
+        result.update(pins)
+        return {key: result[key] for key in sinks}
+
     def floors(
         self,
         west,
         bottom,
         width,
         height,
-        wet,
+        clearance,
         sinks,
         *,
         fixed=None,
         center=None,
+        nearest=False,
         input_pins=None,
         outlet_offsets=None,
+        snap=False,
     ):
         """Try clean production windows near the requested origin, then expand outward."""
         r = self.radius
-        pad = 13 if wet else 3
+        pad = max(3, clearance)
         w, h = width + pad + 4, height + 5
         if max(w, h) > 2 * r:
-            raise ValueError("Production window exceeds the survey")
+            raise ValueError("Production window exceeds the map")
+        if center is not None and not self.coverage.known(*center):
+            self.coverage.require("Factory center", *center)
+        if center is not None and not nearest and self.coverage.tiles is not None:
+            self.coverage.require(
+                f"Factory at center {tuple(center)}",
+                center[0] - width // 2 - pad,
+                center[1] - height // 2 - 1,
+                w - (4 if snap and not clearance else 0),
+                h,
+            )
         land = self.land
         if input_pins:
             mask = np.diff(np.diff(land, axis=0), axis=1)
@@ -312,27 +449,59 @@ class Survey:
         # Dedicated pins on a dry module may occupy the service margin.
         # Keep the terrain clearance, but test their approach rectangles
         # against the production body only, just as automatic pins do.
-        terrain = self.land if not wet else land
-        empty = terrain[h:, w:] - terrain[:-h, w:] - terrain[h:, :-w] + terrain[:-h, :-w]
-        y, x = np.nonzero(empty == 0)
-        if not wet and (fixed or input_pins):
-            clear = area(land, x + pad, y + 1, width, height) == 0
-            y, x = y[clear], x[clear]
-        x, y = x - r + pad, y - r + height
+        terrain = self.land if not clearance else land
+        # A snapped outlet only needs clearance along its individual row.
+        # Keep the east-side search margin inside the survey, but allow a
+        # neighboring obstruction there to slide the pin instead of the core.
+        if snap and not clearance:
+            terrain = terrain[:, :-4]
+            w -= 4
         # The integer center is the central tile (east/south for even sizes).
         origin = (
             (west, bottom)
             if center is None
             else (center[0] - width // 2, center[1] + (height - 1) // 2)
         )
-        priority = (x - origin[0]) ** 2 + (y - origin[1]) ** 2
+
+        def origins():
+            # Check the requested tile first without sorting the whole map.
+            # An otherwise clear body can still have an obstructed port.
+            a, b = origin[0] + r - pad, origin[1] + r - height
+            if (
+                center is not None
+                and 0 <= a < terrain.shape[1] - w
+                and 0 <= b < terrain.shape[0] - h
+                and not area(terrain, a, b, w, h)
+                and not area(land, a + pad, b + 1, width, height)
+            ):
+                yield origin
+            empty = terrain[h:, w:] - terrain[:-h, w:] - terrain[h:, :-w] + terrain[:-h, :-w]
+            y, x = np.nonzero(empty == 0)
+            if not clearance and (fixed or input_pins):
+                clear = area(land, x + pad, y + 1, width, height) == 0
+                y, x = y[clear], x[clear]
+            x, y = x - r + pad, y - r + height
+            priority = (x - origin[0]) ** 2 + (y - origin[1]) ** 2
+            for i in np.argsort(priority, kind="stable"):
+                if center is None or priority[i]:
+                    yield int(x[i]), int(y[i])
+
         tried = []
-        for i in np.argsort(priority, kind="stable"):
-            u, v = int(x[i]), int(y[i])
+        for u, v in origins():
+            if center is not None and nearest and self.coverage.partial:
+                target = (u + width // 2, v - (height - 1) // 2)
+                if not self.coverage.blocked(*center) and not self.coverage.connected(
+                    center, target
+                ):
+                    continue
             if any(abs(u - a) + abs(v - b) < 16 for a, b in tried):
                 continue
             out = {k: (u + width + 14, oy + v - bottom) for k, (_, oy) in sinks.items()}
-            if outlet_offsets:
+            if snap:
+                out = self._edge_outlets(u + width, v, height, sinks, fixed, outlet_land)
+                if out is None:
+                    continue
+            elif outlet_offsets:
                 out = {key: (u + width + 2, v + offset) for key, offset in outlet_offsets.items()}
             if fixed:
                 out.update(fixed)
@@ -353,7 +522,7 @@ class Survey:
                 for approach in [4 if key in self.tech.fluids else 2]
             ):
                 continue
-            if center is not None and (u, v) != origin:
+            if center is not None and not nearest and (u, v) != origin:
                 nearby = u + width // 2, v - (height - 1) // 2
                 raise ValueError(
                     f"The production window and pin approaches cannot fit at center {tuple(center)}. Nearest clear center is {nearby}."
@@ -397,7 +566,7 @@ class Survey:
 
         return selected if assign(0) else None
 
-    def bind(self, f, banks, west, bottom, width, height, wet):
+    def bind(self, f, banks, west, bottom, width, height, clearance):
         sources = [b for b in banks.values() if b.key in RAW]
         needs = {
             b.id: (b.key, ceil(float(b.rate) * 1.18 / (2 * drill_rate(self.tech, b.key))))
@@ -405,7 +574,7 @@ class Survey:
         }
         # Resolve scarce and high-rate rows first, with bounded backtracking when a
         # locally attractive site would strand another collector.
-        for u, v, box, out in self.floors(west, bottom, width, height, wet, f.outlets):
+        for u, v, box, out in self.floors(west, bottom, width, height, clearance, f.outlets):
             menu = {k: self.rank(*k, box, out.values()) for k in dict.fromkeys(needs.values())}
             selected = self.assign_rows(needs, menu)
             if selected is not None:
@@ -431,5 +600,5 @@ class Survey:
                     )
                 return pins
         raise ValueError(
-            "Could not fit disjoint mining rows and a clear production area in the survey"
+            "Could not fit disjoint mining rows and a clear production area on the map"
         )
